@@ -2,6 +2,7 @@
 // Usage: CHROME=/path/to/chrome node lab-browser-test.mjs http://localhost:8080/ [screenshot.png]
 import { spawn } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -87,6 +88,28 @@ try {
   console.log('  render', JSON.stringify(r));
   check(r.len > r.sr * 10 && r.bad === 0 && r.peak > 0.05 && r.peak <= 1.0, 'offline render of 8 bars is sane');
   check(r.same, 'two LOCKed renders are sample-identical');
+  // upload: put a WAV in the LOAD AUDIO file input the way a user's pick does
+  const sr = 44100, n = sr * 4, wav = Buffer.alloc(44 + n * 2);
+  wav.write('RIFF', 0); wav.writeUInt32LE(36 + n * 2, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22); wav.writeUInt32LE(sr, 24); wav.writeUInt32LE(sr * 2, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34);
+  wav.write('data', 36); wav.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) wav.writeInt16LE(Math.round(9000 * Math.sin(i * 2 * Math.PI * 110 / sr) * (i % 10000 < 3000 ? 1 : 0.2)), 44 + i * 2);
+  const wavPath = resolve(mkdtempSync(join(tmpdir(), 'candy-wav-')), 'my loop.wav');
+  writeFileSync(wavPath, wav);
+  check(await js(`!!document.getElementById('loadBtn') && document.getElementById('loadBtn').htmlFor === 'file'`), 'LOAD AUDIO button is wired to the file input');
+  const doc = await cmd('DOM.getDocument', {});
+  const q = await cmd('DOM.querySelector', { nodeId: doc.result.root.nodeId, selector: '#file' });
+  await cmd('DOM.setFileInputFiles', { nodeId: q.result.nodeId, files: [wavPath] });
+  let up = null;
+  for (let t = 0; t < 50; t++) {
+    up = await js(`({ status: document.getElementById('status').textContent, source: document.getElementById('source').value,
+                     playing: window.__candyLab.playing, dur: window.__candyLab.fileBuf ? window.__candyLab.fileBuf.duration : 0 })`);
+    if (up.dur > 0 && up.playing) break;
+    await sleep(100);
+  }
+  console.log('  upload', JSON.stringify(up));
+  check(up.dur > 3.9 && up.source === 'file' && up.playing && up.status.includes('my loop.wav'), 'uploaded audio decodes and plays');
+
   check(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
 } catch (err) {
   check(false, 'test crashed: ' + err.message);

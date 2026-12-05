@@ -92,8 +92,19 @@ function applyPreset(i) {
 $('bypass').onclick = () => { $('bypass').classList.toggle('on'); if (state.node) state.node.port.postMessage({ bypass: $('bypass').classList.contains('on') }); };
 $('play').onclick = () => (state.playing ? stop() : play());
 $('render').onclick = render;
-$('source').onchange = () => { if ($('source').value === 'file') $('file').click(); else if (state.playing) restart(); };
-$('file').onchange = (e) => e.target.files[0] && loadFile(e.target.files[0]);
+$('source').onchange = () => {
+  if ($('source').value === 'file') {
+    if (state.fileBuf) { if (state.playing) restart(); }
+    else { setStatus('Tap LOAD AUDIO to pick your file.'); try { $('file').click(); } catch (_) {} }
+  } else if (state.playing) restart();
+};
+// Unlock audio on the tap itself (phones only allow starting audio from a direct tap), then the label opens the picker.
+$('loadBtn').addEventListener('click', () => { ensureAudio().catch(() => {}); });
+$('file').onchange = (e) => {
+  const f = e.target.files && e.target.files[0];
+  if (f) loadFile(f);
+  e.target.value = '';   // picking the same file again still triggers a load
+};
 document.addEventListener('dragover', (e) => e.preventDefault());
 document.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) loadFile(f); });
 function setStatus(t) { $('status').textContent = t; }
@@ -155,13 +166,20 @@ function stop() {
 function restart() { stop(); play(); }
 
 async function loadFile(file) {
+  setStatus(`Loading ${file.name}…`);
   await ensureAudio();
   try {
-    state.fileBuf = await state.ctx.decodeAudioData(await file.arrayBuffer());
+    const bytes = await file.arrayBuffer();
+    state.fileBuf = await new Promise((ok, fail) => {
+      const p = state.ctx.decodeAudioData(bytes, ok, fail);   // callback form for older Safari
+      if (p && p.then) p.then(ok, fail);
+    });
     $('source').value = 'file';
     setStatus(`${file.name} · ${state.fileBuf.duration.toFixed(1)} s · set the BPM to match your loop`);
     if (state.playing) restart(); else play();
-  } catch (err) { setStatus('Could not decode that file: ' + err.message); }
+  } catch (err) {
+    setStatus(`Could not read ${file.name}${err && err.message ? ' (' + err.message + ')' : ''}. Try WAV or MP3.`);
+  }
 }
 
 // Offline render: the same worklet in an OfflineAudioContext, 8 bars from bar 1; LOCK makes it repeatable.
