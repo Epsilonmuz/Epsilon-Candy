@@ -18,9 +18,9 @@
     <key>CFBundleSignature</key>
     <string>????</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.3.0</string>
+    <string>1.0.0</string>
     <key>CFBundleVersion</key>
-    <string>0.3.0</string>
+    <string>1.0.0</string>
     <key>NSHumanReadableCopyright</key>
     <string></string>
     <key>NSHighResolutionCapable</key>
@@ -37,11 +37,11 @@
         <key>manufacturer</key>
         <string>Epsi</string>
         <key>type</key>
-        <string>aufx</string>
+        <string>aumf</string>
         <key>subtype</key>
         <string>Ecdy</string>
         <key>version</key>
-        <integer>768</integer>
+        <integer>65536</integer>
         <key>resourceUsage</key>
         <dict>
           <key>network.client</key>

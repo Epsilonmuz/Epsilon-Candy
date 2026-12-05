@@ -33,6 +33,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout CandyProcessor::createLayout
                             "Roll", "Gate", "Pan", "Jet", "Rewind", "Drop", "Underwater", "Radio" };
     for (int f = 0; f < candy::NumFx; ++f)
         l.add (std::make_unique<AudioParameterBool> (ParameterID { fxIds[f], 1 }, names[f], true));
+    for (int f = 0; f < candy::NumFx; ++f)
+        l.add (std::make_unique<AudioParameterFloat> (ParameterID { amountId (f), 1 }, String (names[f]) + " Amount",
+                                                      NormalisableRange<float> (0.0f, 100.0f, 1.0f), 100.0f, pct));
     return l;
 }
 
@@ -55,7 +58,10 @@ CandyProcessor::CandyProcessor()
     pLock = apvts.getRawParameterValue ("lock");
     pVar = apvts.getRawParameterValue ("variation");
     for (int f = 0; f < candy::NumFx; ++f)
+    {
         pFx[f] = apvts.getRawParameterValue (fxIds[f]);
+        pAmt[f] = apvts.getRawParameterValue (amountId (f));
+    }
 }
 
 bool CandyProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -72,7 +78,7 @@ void CandyProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     setLatencySamples (0);
 }
 
-void CandyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+void CandyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
     const int n = buffer.getNumSamples();
@@ -96,7 +102,10 @@ void CandyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     p.lock = pLock->load() > 0.5f;
     p.variation = juce::roundToInt (pVar->load());
     for (int f = 0; f < candy::NumFx; ++f)
+    {
         p.enabled[f] = pFx[f]->load() > 0.5f;
+        p.amount[f] = pAmt[f]->load() * 0.01f;
+    }
 
     candy::Transport t;
     if (auto* ph = getPlayHead())
@@ -114,7 +123,34 @@ void CandyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
         }
     }
 
-    engine.process (buffer.getWritePointer (0), chans > 1 ? buffer.getWritePointer (1) : nullptr, n, p, t);
+    // Sample-accurate MIDI: run the engine up to each note, then play / release the move it maps to.
+    float* L = buffer.getWritePointer (0);
+    float* R = chans > 1 ? buffer.getWritePointer (1) : nullptr;
+    const double bpmNow = t.bpm > 1.0 ? t.bpm : (double) p.freeBpm;
+    int done = 0;
+    auto runTo = [&] (int end)
+    {
+        if (end <= done) return;
+        candy::Transport seg = t;
+        seg.ppq = t.ppq + (double) done * bpmNow / (60.0 * getSampleRate());
+        engine.process (L + done, R != nullptr ? R + done : nullptr, end - done, p, seg);
+        done = end;
+    };
+    for (const auto meta : midi)
+    {
+        const auto msg = meta.getMessage();
+        runTo (juce::jlimit (0, n, meta.samplePosition));
+        const int note = msg.getNoteNumber();
+        const int slot = note - kFirstMoveNote;
+        if (msg.isNoteOn())
+        {
+            if (note == kFireNote) engine.fireNow();
+            else if (slot >= 0 && slot < candy::NumFx) engine.trigger (candy::wheelOrder()[slot]);
+        }
+        else if (msg.isNoteOff() && slot >= 0 && slot < candy::NumFx)
+            engine.release (candy::wheelOrder()[slot]);
+    }
+    runTo (n);
 }
 
 int CandyProcessor::getNumPrograms()
@@ -150,7 +186,65 @@ void CandyProcessor::setCurrentProgram (int index)
     set ("every", (float) everyIdx); set ("length", (float) lenIdx);
     set ("smart", pr.smart ? 1.0f : 0.0f); set ("variation", (float) pr.variation);
     for (int f = 0; f < candy::NumFx; ++f)
+    {
         set (fxIds[f], ((pr.moves >> f) & 1u) ? 1.0f : 0.0f);
+        set (amountId (f).toRawUTF8(), 100.0f);
+    }
+    currentPresetName = pr.name;
+    userPresetActive = false;
+}
+
+juce::File CandyProcessor::userPresetFolder()
+{
+    const auto env = juce::SystemStats::getEnvironmentVariable ("EPSILON_CANDY_PRESET_DIR", {});
+    if (env.isNotEmpty()) return juce::File (env);
+    return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Epsilon Sounds").getChildFile ("Candy Presets");
+}
+
+juce::Array<juce::File> CandyProcessor::userPresets() const
+{
+    auto files = userPresetFolder().findChildFiles (juce::File::findFiles, false, "*.candypreset");
+    files.sort();
+    return files;
+}
+
+bool CandyProcessor::saveUserPreset (const juce::String& name)
+{
+    const auto clean = juce::File::createLegalFileName (name.trim()).substring (0, 60);
+    if (clean.isEmpty()) return false;
+    auto folder = userPresetFolder();
+    if (! folder.createDirectory()) return false;
+    auto state = apvts.copyState();
+    state.setProperty ("presetName", clean, nullptr);
+    auto xml = state.createXml();
+    if (xml == nullptr || ! xml->writeTo (folder.getChildFile (clean + ".candypreset"))) return false;
+    currentPresetName = clean;
+    userPresetActive = true;
+    return true;
+}
+
+bool CandyProcessor::loadUserPreset (const juce::File& file)
+{
+    auto xml = juce::XmlDocument::parse (file);
+    if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return false;
+    auto tree = juce::ValueTree::fromXml (*xml);
+    // set every parameter through the host so automation and undo see it
+    for (auto* prm : getParameters())
+        if (auto* withId = dynamic_cast<juce::AudioProcessorParameterWithID*> (prm))
+        {
+            const auto child = tree.getChildWithProperty ("id", withId->paramID);
+            if (child.isValid())
+                if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (prm))
+                    rp->setValueNotifyingHost (rp->convertTo0to1 ((float) (double) child.getProperty ("value")));
+        }
+    currentPresetName = tree.getProperty ("presetName", file.getFileNameWithoutExtension()).toString();
+    userPresetActive = true;
+    return true;
+}
+
+bool CandyProcessor::deleteUserPreset (const juce::File& file)
+{
+    return file.hasFileExtension (".candypreset") && file.isAChildOf (userPresetFolder()) && file.deleteFile();
 }
 
 juce::AudioProcessorEditor* CandyProcessor::createEditor() { return new CandyEditor (*this); }
@@ -159,6 +253,8 @@ void CandyProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
     auto state = apvts.copyState();
     state.setProperty ("preset", currentPreset, nullptr);
+    state.setProperty ("presetName", currentPresetName, nullptr);
+    state.setProperty ("userPreset", userPresetActive, nullptr);
     if (auto xml = state.createXml())
         copyXmlToBinary (*xml, dest);
 }
@@ -170,6 +266,8 @@ void CandyProcessor::setStateInformation (const void* data, int size)
         {
             apvts.replaceState (juce::ValueTree::fromXml (*xml));
             currentPreset = (int) apvts.state.getProperty ("preset", 0);
+            currentPresetName = apvts.state.getProperty ("presetName", getProgramName (currentPreset)).toString();
+            userPresetActive = (bool) apvts.state.getProperty ("userPreset", false);
         }
 }
 

@@ -3,8 +3,19 @@ import { makeDemo } from './demo.js';
 
 const FAMILY = ['#ff5fa2', '#4fd2ff', '#a98bff', '#ffbe5c'];
 const FAMILY_NAME = ['RHYTHM', 'SPACE', 'PITCH + SPEED', 'TONE'];
-const REASONS = ['', 'BUSY BAR', 'SPACE COMING', 'SUSTAINED', 'BY HAND', 'DICE'];
+const REASONS = ['', 'BUSY BAR', 'SPACE COMING', 'SUSTAINED', 'BY HAND', 'DICE', 'PLAYED'];
 const SPRINKLES = ['ECHO', 'SPACE', 'PAN', 'CHOP'];
+const KEYS = 'QWERTYUIASDFGHJK';            // computer keys for wheel slots 0..15
+const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const MOVE_TIPS = [
+  'Grabs the last hit and ratchets it, 1/8 to 1/16 to 1/32.', 'The bar plays backwards with its own reverb, swelling into the downbeat.',
+  'Turntable brake with wow; the tone closes as it slows.', 'The turnaround flies into a dotted-1/8 ping-pong echo that keeps ringing.',
+  'A resonant high-pass climbs, then the full mix slams back on the one.', 'Sample rate and bits fall apart, then snap back.',
+  'Spectral freeze: the moment before becomes a shimmering pad.', 'Granular riser: the audio glides up an octave into the drop.',
+  'A stutter where every 1/16 repeat climbs a semitone.', 'A 16-step trance gate chops the turnaround into a rhythm.',
+  'The sound bounces left and right, faster and faster.', 'A jet-plane flanger whoosh.',
+  'DJ spin-back: the audio spins backwards, faster and higher.', 'The pitch dives an octave and the top closes, like slow motion.',
+  'A resonant low-pass sinks the sound, then it surfaces on the one.', 'Squeezed into a small, driven radio speaker.'];
 const SMALL_KNOBS = [
   { id: 'mix', name: 'Mix', min: 0, max: 100, step: 1, value: 100, unit: ' %', send: (v) => v / 100 },
   { id: 'tail', name: 'Tail', min: 0, max: 100, step: 1, value: 30, unit: ' %', send: (v) => v / 100 },
@@ -20,7 +31,8 @@ const HERO_KNOBS = [
 
 const $ = (id) => document.getElementById(id);
 const state = { params: {}, ctx: null, node: null, src: null, analyser: null, playing: false, wasm: null, fileBuf: null, mic: null,
-                status: null, lastFired: 0, lastSprinkles: 0, ppq: 0, info: null, enabled: new Set(), hover: -1, sparkle: 0, lastSpr: 0, firePulse: 0 };
+                status: null, lastFired: 0, lastSprinkles: 0, ppq: 0, info: null, enabled: new Set(), hover: -1, sparkle: 0, lastSpr: 0, firePulse: 0,
+                selected: 0, amount: new Array(16).fill(100), held: new Set() };
 
 // ---------------------------------------------------------------- header wave (Brand Kit v3)
 {
@@ -75,7 +87,25 @@ setters.length = (v) => { $('length').value = String(v); send('length', v); };
 $('bpmIn').onchange = () => { send('bpm', Number($('bpmIn').value)); if (state.playing) restart(); };
 send('every', 2); send('length', 1); send('bpm', 140);
 
-function setMove(f, on) { if (on) state.enabled.add(f); else state.enabled.delete(f); send('move' + f, on); }
+function setMove(f, on) { if (on) state.enabled.add(f); else state.enabled.delete(f); send('move' + f, on); if (f === state.selected) showMove(); }
+function setAmount(f, v) { state.amount[f] = v; send('amt' + f, v / 100); if (f === state.selected) showMove(); }
+function slotOf(fx) { return state.info.wheel.indexOf(fx); }
+function showMove() {
+  if (!state.info) return;
+  const f = state.selected, m = state.info.moves[f], hue = FAMILY[m.family], slot = slotOf(f), note = 60 + slot;
+  $('mvName').textContent = m.name; $('mvName').style.color = hue;
+  $('mvFam').textContent = FAMILY_NAME[m.family]; $('mvFam').style.color = hue;
+  $('mvKey').textContent = KEYS[slot]; $('mvMidi').textContent = NOTE_NAMES[note % 12] + (Math.floor(note / 12) - 2);
+  $('mvDesc').textContent = MOVE_TIPS[f];
+  $('mvOn').classList.toggle('on', state.enabled.has(f));
+  $('mvAmt').value = state.amount[f]; $('mvAmtOut').textContent = state.amount[f] + ' %';
+  $('movePanel').style.setProperty('--mv', hue);
+}
+function selectMove(f) { state.selected = f; showMove(); }
+$('mvOn').onclick = () => setMove(state.selected, !state.enabled.has(state.selected));
+$('mvAmt').oninput = () => setAmount(state.selected, Number($('mvAmt').value));
+function playMove(fx) { ensureAudio().then(() => state.node.port.postMessage({ trigger: fx })); }
+function releaseMove(fx) { state.node?.port.postMessage({ release: fx }); }
 function fire() { state.firePulse = 1; ensureAudio().then(() => state.node.port.postMessage({ fire: true })); }
 
 function applyPreset(i) {
@@ -86,7 +116,8 @@ function applyPreset(i) {
   setters.mix(Math.round(p.mix * 100)); setters.tail(Math.round(p.tail * 100)); setters.duck(Math.round(p.duck * 100));
   setters.combo(Math.round(p.combo * 100)); setters.variation(p.variation);
   setters.every(p.every); setters.length(p.length); setters.smart(p.smart);
-  state.info.moves.forEach((_, f) => setMove(f, ((p.moves >>> f) & 1) === 1));
+  state.info.moves.forEach((_, f) => { setMove(f, ((p.moves >>> f) & 1) === 1); setAmount(f, 100); });
+  showMove();
 }
 
 $('bypass').onclick = () => { $('bypass').classList.toggle('on'); if (state.node) state.node.port.postMessage({ bypass: $('bypass').classList.contains('on') }); };
@@ -281,6 +312,7 @@ function drawWheel() {
     }
     if (fx === queued) { wg.setLineDash([8, 8]); wg.strokeStyle = shade(hue, 0.3); wg.lineWidth = 4; wg.stroke(slotPath(slot, 4)); wg.setLineDash([]); }
     if (slot === state.hover) { wg.strokeStyle = 'rgba(255,255,255,.5)'; wg.lineWidth = 3; wg.stroke(path); }
+    if (fx === state.selected) { wg.strokeStyle = 'rgba(255,255,255,.95)'; wg.lineWidth = 5; wg.stroke(slotPath(slot, 4)); }
     slotLabel(slot, moves[fx].name, on || isActive ? 'rgba(26,15,29,.92)' : hue + '8c');
     if (isActive) {
       wg.strokeStyle = '#fff'; wg.lineWidth = 6; wg.lineCap = 'round';
@@ -344,14 +376,37 @@ function slotAt(p) {
   let a = Math.atan2(p.x - C.x, C.y - p.y); if (a < 0) a += Math.PI * 2;
   return Math.min(15, Math.floor(a / SPAN));
 }
-wheel.addEventListener('mousemove', (e) => { state.hover = slotAt(canvasPoint(e)); wheel.title = state.hover >= 0 ? state.info.moves[state.info.wheel[state.hover]].name + ' (click to switch on/off)' : ''; });
+wheel.addEventListener('mousemove', (e) => { state.hover = slotAt(canvasPoint(e)); wheel.title = state.hover >= 0 ? state.info.moves[state.info.wheel[state.hover]].name + ' (click: edit, double-click: on/off, key ' + KEYS[state.hover] + ')' : ''; });
 wheel.addEventListener('mouseleave', () => { state.hover = -1; });
 wheel.addEventListener('click', (e) => {
   const p = canvasPoint(e);
   if (Math.hypot(p.x - C.x, p.y - FIRE_Y) < FIRE_R) return fire();
   const s = slotAt(p);
+  if (s >= 0) selectMove(state.info.wheel[s]);
+});
+wheel.addEventListener('dblclick', (e) => {
+  const s = slotAt(canvasPoint(e));
   if (s >= 0) { const fx = state.info.wheel[s]; setMove(fx, !state.enabled.has(fx)); }
 });
+
+// ---------------------------------------------------------------- play it from the computer keyboard
+const typing = (e) => ['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement?.tagName) && document.activeElement.type !== 'range';
+document.addEventListener('keydown', (e) => {
+  if (!state.info || e.metaKey || e.ctrlKey || e.altKey || typing(e)) return;
+  if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) fire(); return; }
+  const slot = KEYS.indexOf(e.key.toUpperCase());
+  if (slot < 0 || e.repeat) return;
+  const fx = state.info.wheel[slot];
+  state.held.add(fx); selectMove(fx); playMove(fx);
+});
+document.addEventListener('keyup', (e) => {
+  if (!state.info) return;
+  const slot = KEYS.indexOf(e.key.toUpperCase());
+  if (slot < 0) return;
+  const fx = state.info.wheel[slot];
+  if (state.held.delete(fx)) releaseMove(fx);
+});
+window.__candyPlay = playMove; window.__candyRelease = releaseMove;
 
 // ---------------------------------------------------------------- scope + loop
 const scope = $('scope'), sg = scope.getContext('2d');

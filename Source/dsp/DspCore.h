@@ -67,6 +67,32 @@ inline float softSat (float x)
     return x * (27.0f + x2) / (27.0f + 9.0f * x2);
 }
 
+// softSat with first-order antiderivative anti-aliasing (ADAA, Parker et al. 2016): the waveshaper is
+// evaluated as the slope of its integral between samples, which suppresses the aliasing a static
+// saturator makes, with no oversampling and no latency. f(x) = x/9 + 24x/(9x^2+27) inside |x| <= 3.
+struct AdaaSat
+{
+    float x1 = 0.0f, F1 = 0.0f;
+    static float F (float x)
+    {
+        const float a = std::fabs (x);
+        if (a <= 3.0f) return x * x / 18.0f + (4.0f / 3.0f) * std::log (9.0f * x * x + 27.0f);
+        const float F3 = 9.0f / 18.0f + (4.0f / 3.0f) * std::log (108.0f);
+        return F3 + (a - 3.0f);                    // slope 1 outside (|f| = 1)
+    }
+    void reset() { x1 = 0.0f; F1 = F (0.0f); }
+    float process (float x)
+    {
+        const float Fx = F (x);
+        const float d = x - x1;
+        float y;
+        if (std::fabs (d) < 1.0e-4f) y = softSat (0.5f * (x + x1));
+        else y = (Fx - F1) / d;
+        x1 = x; F1 = Fx;
+        return y;
+    }
+};
+
 // Output stage: bit-transparent below -1 dBFS, smooth knee above, never exceeds 1.0.
 inline float safetyLimit (float x)
 {

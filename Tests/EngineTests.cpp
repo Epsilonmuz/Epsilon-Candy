@@ -192,6 +192,39 @@ int main()
         CHECK (queuedSeen > 0 && distinct > fired, "combo never chained a second move");
     }
 
+    // 5c. AMOUNT: a move at amount 0 leaves the audio bit-exact; trigger / release play a chosen move
+    {
+        for (int fx : { candy::Stutter, candy::Reverse, candy::Throw, candy::Freeze, candy::Radio })
+        {
+            candy::Params p = only (fx);
+            p.amount[fx] = 0.0f;
+            const auto r = run (48000.0, p, false, 5.0);
+            CHECK (r.fired >= 2 && r.diffRms == 0.0, "%s at amount 0 changed the audio (%g)", candy::fxName (fx), r.diffRms);
+        }
+        candy::Params half = only (candy::Underwater), full = only (candy::Underwater);
+        half.amount[candy::Underwater] = 0.5f;
+        const double dh = run (48000.0, half, false, 6.0).diffRms, df = run (48000.0, full, false, 6.0).diffRms;
+        std::printf ("amount: UNDERWATER 50%% diff %.4f vs 100%% %.4f\n", dh, df);
+        CHECK (dh > 0.3 * df && dh < 0.7 * df, "amount 50%% should land about half way (%g vs %g)", dh, df);
+
+        candy::Engine e; e.prepare (48000.0, 256);
+        candy::Params p; p.density = 0.0f; p.sprinkles = 0.0f; p.lengthBeats = 2.0;
+        for (auto& en : p.enabled) en = false;                       // playing works even with every slice off
+        candy::Transport t; t.hasPosition = true; t.bpm = 120.0;
+        Source src { 48000.0, false };
+        std::vector<float> L (256), R (256);
+        auto block = [&] { src.fill (L.data(), R.data(), 256, 120.0); e.process (L.data(), R.data(), 256, p, t); t.ppq += 256.0 / 48000.0 * 2.0; };
+        block();
+        e.trigger (candy::Rise);
+        block();
+        CHECK (e.status.activeFx.load() == candy::Rise && e.status.reason.load() == candy::ReasonPlayed, "trigger did not start RISE");
+        for (int i = 0; i < 20; ++i) block();                         // ~107 ms of a 1 s move
+        e.release (candy::Rise);
+        block(); block();
+        CHECK (e.status.activeFx.load() == -1, "release did not end the move (active %d)", e.status.activeFx.load());
+        std::printf ("trigger/release: RISE started by note-on, ended by note-off\n");
+    }
+
     // 6. FREEZE pad level: within 0.25x..3x of the source level
     {
         candy::Engine e; e.prepare (48000.0, 512);

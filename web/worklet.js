@@ -23,6 +23,8 @@ class EpsilonCandyProcessor extends AudioWorkletProcessor {
       const m = e.data;
       if (m.param) this.set(m.param, m.value);
       if (m.fire) this.ex.candy_fire(this.h);
+      if (m.trigger !== undefined) this.ex.candy_trigger(this.h, m.trigger);
+      if (m.release !== undefined) this.ex.candy_release(this.h, m.release);
       if (m.transport) Object.assign(this, m.transport);
       if (m.bypass !== undefined) this.bypass = m.bypass;
       if (m.reset) this.ex.candy_reset(this.h);
@@ -37,6 +39,7 @@ class EpsilonCandyProcessor extends AudioWorkletProcessor {
   }
   set(key, value) {
     if (key.startsWith('move')) this.ex.candy_set(this.h, 20 + Number(key.slice(4)), value ? 1 : 0);
+    else if (key.startsWith('amt')) this.ex.candy_set(this.h, 40 + Number(key.slice(3)), Number(value));
     else if (key in PARAM) this.ex.candy_set(this.h, PARAM[key], Number(value));
     if (key === 'bpm' && !this.playing) this.bpm = Number(value);
   }

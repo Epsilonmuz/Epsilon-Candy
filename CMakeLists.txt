@@ -2,7 +2,7 @@
 #   cmake -B build -DEPSILON_CANDY_BUILD_TESTS=ON && cmake --build build --config Release
 # Expects JUCE 9.0.5 in ./JUCE (bundled in the Projucer ZIP, fetched by CI).
 cmake_minimum_required(VERSION 3.22)
-project(EpsilonCandy VERSION 0.3.0 LANGUAGES C CXX)
+project(EpsilonCandy VERSION 1.0.0 LANGUAGES C CXX)
 
 set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS version")
 add_subdirectory(JUCE EXCLUDE_FROM_ALL)
@@ -13,19 +13,19 @@ if(APPLE)
 endif()
 
 juce_add_plugin(EpsilonCandy
-    VERSION 0.3.0
+    VERSION 1.0.0
     COMPANY_NAME "Epsilon Sounds"
     COMPANY_WEBSITE "https://github.com/Epsilonmuz"
     BUNDLE_ID com.epsilonsounds.candy
     IS_SYNTH FALSE
-    NEEDS_MIDI_INPUT FALSE
+    NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT FALSE
     COPY_PLUGIN_AFTER_BUILD FALSE
     PLUGIN_MANUFACTURER_CODE Epsi
     PLUGIN_CODE Ecdy
     FORMATS ${EPSILON_CANDY_FORMATS}
     VST3_CATEGORIES Fx Delay
-    AU_MAIN_TYPE kAudioUnitType_Effect
+    AU_MAIN_TYPE kAudioUnitType_MusicEffect
     PRODUCT_NAME "Epsilon Candy"
     DESCRIPTION "Ear candy on every turnaround")
 juce_generate_juce_header(EpsilonCandy)

@@ -260,6 +260,14 @@ void CandyWheel::paint (juce::Graphics& g)
     g.drawImage (cache, getLocalBounds().toFloat());
     const auto* order = candy::wheelOrder();
 
+    // selected slice: a white ring (the MOVE panel shows it)
+    for (int slot = 0; slot < candy::NumFx; ++slot)
+        if (order[slot] == selected)
+        {
+            g.setColour (juce::Colours::white.withAlpha (0.9f));
+            g.strokePath (slotPath (slot, 2.0f * scale), juce::PathStrokeType (2.5f * scale));
+        }
+
     // hover outline
     if (hover >= 0)
     {
@@ -372,7 +380,7 @@ void CandyWheel::mouseMove (const juce::MouseEvent& e)
     if (s != hover)
     {
         hover = s;
-        setTooltip (s >= 0 ? juce::String (moveTip (candy::wheelOrder()[s])) + "  (click to switch on/off)" : juce::String());
+        setTooltip (s >= 0 ? juce::String (moveTip (candy::wheelOrder()[s])) + "  (click: edit, double-click: on/off)" : juce::String());
         setMouseCursor (s >= 0 ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
         repaint();
     }
@@ -381,16 +389,28 @@ void CandyWheel::mouseExit (const juce::MouseEvent&) { if (hover >= 0) { hover =
 void CandyWheel::mouseDown (const juce::MouseEvent& e)
 {
     const int s = slotAt (e.position);
+    if (s >= 0 && onSelect) onSelect (candy::wheelOrder()[s]);
+}
+void CandyWheel::mouseDoubleClick (const juce::MouseEvent& e)
+{
+    const int s = slotAt (e.position);
     if (s >= 0 && onToggle) onToggle (candy::wheelOrder()[s]);
 }
 
 // ============================================================================ Editor
+// Layout is designed at 1120 x 790 and scales with the window (fixed aspect).
+namespace
+{
+constexpr float kCardX = 644.0f, kCardY = 82.0f, kCardW = 460.0f, kCardH = 660.0f, kIn = 664.0f, kInW = 420.0f;
+constexpr int kSaveId = 1001, kDeleteId = 1002, kFolderId = 1003, kUserBase = 101;
+}
+
 CandyEditor::CandyEditor (CandyProcessor& p)
     : AudioProcessorEditor (p), proc (p),
       density (p.apvts, "density", "Density", "How often a turnaround gets candy. 100% = every time.", col::accent, true),
       sprinkles (p.apvts, "sprinkles", "Sprinkles", "Micro candy on the hits inside the bar: echo flicks, space blooms, pan hops and chops.",
                  col::family (3), true),
-      mix (p.apvts, "mix", "Mix", "How hard each move hits. Lower it to blend the move with the dry audio."),
+      mix (p.apvts, "mix", "Mix", "Master strength of every move. Each move also has its own AMOUNT (click its slice)."),
       tail (p.apvts, "tail", "Tail", "Space after each move (8-line FDN reverb). Longer and bigger as you turn it up."),
       duck (p.apvts, "duck", "Duck", "Echoes and space duck under your dry audio so the next bar stays clean."),
       combo (p.apvts, "combo", "Combo", "Chance a turnaround chains two moves: first half one move, second half another."),
@@ -401,8 +421,10 @@ CandyEditor::CandyEditor (CandyProcessor& p)
     setLookAndFeel (&lnf);
     addAndMakeVisible (wheel);
     wheel.fire.onClick = [this] { proc.engine.fireNow(); wheel.fire.pulse = 1.0f; };
+    wheel.onSelect = [this] (int fx) { selectMove (fx); };
     wheel.onToggle = [this] (int fx)
     {
+        selectMove (fx);
         if (auto* prm = proc.apvts.getParameter (CandyProcessor::fxIds[fx]))
         {
             prm->beginChangeGesture();
@@ -413,21 +435,27 @@ CandyEditor::CandyEditor (CandyProcessor& p)
     for (int f = 0; f < candy::NumFx; ++f)
         proc.apvts.addParameterListener (CandyProcessor::fxIds[f], this);
 
-    // presets
-    int n = 0;
-    const auto* table = candy::presets (n);
-    for (int i = 0; i < n; ++i) preset.addItem (table[i].name, i + 1);
+    // presets: factory list, your presets, save / delete / folder
     preset.getProperties().set ("fontSize", 15.0);
-    preset.setTooltip ("Factory presets: a starting point for each style.");
-    preset.onChange = [this]
-    {
-        const int idx = preset.getSelectedItemIndex();
-        if (idx >= 0 && idx != proc.getCurrentProgram()) proc.setCurrentProgram (idx);
-        refreshPresetBox();
-    };
+    preset.setTooltip ("Factory presets and your own. Save your sound with \"Save preset...\".");
+    preset.onChange = [this] { presetChosen(); };
+    int n = 0;
+    candy::presets (n);
+    prevPreset.setTooltip ("Previous factory preset");
+    nextPreset.setTooltip ("Next factory preset");
     prevPreset.onClick = [this, n] { proc.setCurrentProgram ((proc.getCurrentProgram() + n - 1) % n); refreshPresetBox(); };
     nextPreset.onClick = [this, n] { proc.setCurrentProgram ((proc.getCurrentProgram() + 1) % n); refreshPresetBox(); };
     for (auto* c : { (juce::Component*) &preset, (juce::Component*) &prevPreset, (juce::Component*) &nextPreset }) addAndMakeVisible (c);
+
+    // MOVE panel
+    moveOn.setClickingTogglesState (true);
+    moveOn.setTooltip ("Switch this move on or off (or double-click its slice). Playing it from MIDI works either way.");
+    moveAmount.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+    moveAmount.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+    moveAmount.setTooltip ("How hard this move hits, on top of MIX.");
+    moveAmount.onValueChange = [this] { repaint (juce::Rectangle<float> (980.0f * scale, 540.0f * scale, 104.0f * scale, 28.0f * scale).toNearestInt()); };
+    addAndMakeVisible (moveOn);
+    addAndMakeVisible (moveAmount);
 
     smart.setTooltip ("SMART listens to the bar (hits, level, brightness) and picks moves that fit: busy bars get rhythm moves, space coming gets space moves, sustained parts get pitch moves.");
     lock.setTooltip ("LOCK makes every decision depend only on VARIATION and the bar number, so playback and bounce give exactly the same candy.");
@@ -441,15 +469,16 @@ CandyEditor::CandyEditor (CandyProcessor& p)
     every.addItemList ({ "Every bar", "Every 2 bars", "Every 4 bars", "Every 8 bars" }, 1);
     length.addItemList ({ "1/4 beat", "1/2 beat", "1 beat", "2 beats" }, 1);
     every.setTooltip ("Which turnarounds can get candy.");
-    length.setTooltip ("How long each move lasts, ending right on the downbeat.");
+    length.setTooltip ("How long each move lasts, ending right on the downbeat. MIDI-played moves last this long unless you let go sooner.");
     for (auto* cb : { &every, &length }) addAndMakeVisible (cb);
     everyAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, "every", every);
     lengthAtt = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (p.apvts, "length", length);
 
     setResizable (true, true);
-    setResizeLimits (baseW * 2 / 3, baseH * 2 / 3, baseW * 2, baseH * 2);
+    setResizeLimits (baseW * 3 / 5, baseH * 3 / 5, baseW * 2, baseH * 2);
     if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) baseW / baseH);
-    setSize (baseW, baseH);
+    setSize (baseW * 9 / 10, baseH * 9 / 10);
+    selectMove (candy::Stutter);
     refreshPresetBox();
     startTimerHz (30);
 }
@@ -459,7 +488,23 @@ CandyEditor::~CandyEditor()
     stopTimer();
     for (int f = 0; f < candy::NumFx; ++f)
         proc.apvts.removeParameterListener (CandyProcessor::fxIds[f], this);
+    moveOnAtt.reset();
+    moveAmountAtt.reset();
     setLookAndFeel (nullptr);
+}
+
+void CandyEditor::selectMove (int fx)
+{
+    selectedFx = juce::jlimit (0, candy::NumFx - 1, fx);
+    wheel.selected = selectedFx;
+    moveOnAtt.reset();
+    moveAmountAtt.reset();
+    moveOnAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.apvts, CandyProcessor::fxIds[selectedFx], moveOn);
+    moveAmountAtt = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (proc.apvts, CandyProcessor::amountId (selectedFx), moveAmount);
+    moveAmount.getProperties().set ("hue", (juce::int64) col::family (candy::fxFamily (selectedFx)).getARGB());
+    moveAmount.repaint();
+    wheel.repaint();
+    repaint (juce::Rectangle<float> (kIn * scale, 454.0f * scale, kInW * scale, 118.0f * scale).toNearestInt());
 }
 
 unsigned CandyEditor::currentMask() const
@@ -471,16 +516,74 @@ unsigned CandyEditor::currentMask() const
     return m;
 }
 
+void CandyEditor::rebuildPresetMenu()
+{
+    preset.clear (juce::dontSendNotification);
+    int n = 0;
+    const auto* table = candy::presets (n);
+    preset.addSectionHeading ("Factory");
+    for (int i = 0; i < n; ++i) preset.addItem (table[i].name, i + 1);
+    userFiles = proc.userPresets();
+    if (! userFiles.isEmpty())
+    {
+        preset.addSectionHeading ("Your presets");
+        for (int i = 0; i < userFiles.size(); ++i) preset.addItem (userFiles[i].getFileNameWithoutExtension(), kUserBase + i);
+    }
+    preset.addSeparator();
+    preset.addItem ("Save preset...", kSaveId);
+    if (proc.userPresetActive) preset.addItem ("Delete \"" + proc.currentPresetName + "\"", kDeleteId);
+    preset.addItem ("Show presets folder", kFolderId);
+}
+
 void CandyEditor::refreshPresetBox()
 {
+    rebuildPresetMenu();
     shownPreset = proc.getCurrentProgram();
-    preset.setSelectedItemIndex (shownPreset, juce::dontSendNotification);
+    shownPresetName = proc.currentPresetName;
+    preset.setText (shownPresetName, juce::dontSendNotification);
+}
+
+void CandyEditor::presetChosen()
+{
+    const int id = preset.getSelectedId();
+    if (id >= 1 && id < kUserBase) proc.setCurrentProgram (id - 1);
+    else if (id >= kUserBase && id < kUserBase + userFiles.size()) proc.loadUserPreset (userFiles[id - kUserBase]);
+    else if (id == kSaveId) { savePresetDialog(); return; }
+    else if (id == kDeleteId)
+    {
+        for (auto& f : userFiles)
+            if (f.getFileNameWithoutExtension() == proc.currentPresetName) proc.deleteUserPreset (f);
+        proc.userPresetActive = false;
+        proc.currentPresetName = "Unsaved";
+    }
+    else if (id == kFolderId)
+    {
+        CandyProcessor::userPresetFolder().createDirectory();
+        CandyProcessor::userPresetFolder().revealToUser();
+    }
+    refreshPresetBox();
+}
+
+void CandyEditor::savePresetDialog()
+{
+    auto* w = new juce::AlertWindow ("Save preset", "Name your preset:", juce::MessageBoxIconType::NoIcon, this);
+    w->setLookAndFeel (&lnf);
+    w->addTextEditor ("name", proc.userPresetActive ? proc.currentPresetName : juce::String ("My Candy"));
+    w->addButton ("Save", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    juce::Component::SafePointer<CandyEditor> safe (this);
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([safe, w] (int result)
+    {
+        if (safe == nullptr) return;
+        if (result == 1) safe->proc.saveUserPreset (w->getTextEditorContents ("name"));
+        safe->refreshPresetBox();
+    }), true);
 }
 
 juce::Rectangle<float> CandyEditor::meterArea() const
 {
     const float s = scale;
-    return { 642.0f * s, 548.0f * s, 166.0f * s, 57.0f * s };
+    return { kIn * s, 682.0f * s, 190.0f * s, 57.0f * s };
 }
 
 void CandyEditor::timerCallback()
@@ -488,7 +591,7 @@ void CandyEditor::timerCallback()
     auto& st = proc.engine.status;
     if (maskDirty.exchange (false)) wheel.setEnabledMask (currentMask());
     wheel.setCycle (1 << juce::jlimit (0, 3, every.getSelectedItemIndex()), st.beatsPerBar.load());
-    if (proc.getCurrentProgram() != shownPreset) refreshPresetBox();
+    if (proc.getCurrentProgram() != shownPreset || proc.currentPresetName != shownPresetName) refreshPresetBox();
 
     const float pos = st.cyclePos.load(), win = st.windowStart.load(), prog = st.activeProgress.load();
     const int active = st.activeFx.load(), last = st.lastFx.load(), reason = st.reason.load(), queued = st.queuedFx.load();
@@ -521,7 +624,7 @@ void CandyEditor::timerCallback()
    #if JUCE_DEBUG && ! defined (__OPTIMIZE__)
     text << dot << "SLOW UNOPTIMISED BUILD";
    #endif
-    if (text != footerText) { footerText = text; repaint (getLocalBounds().removeFromBottom ((int) (34 * scale))); }
+    if (text != footerText) { footerText = text; repaint (getLocalBounds().removeFromBottom ((int) (38 * scale))); }
 }
 
 void CandyEditor::rebuildBackground()
@@ -530,9 +633,8 @@ void CandyEditor::rebuildBackground()
     background = juce::Image (juce::Image::RGB, juce::jmax (1, getWidth()), juce::jmax (1, getHeight()), false, juce::SoftwareImageType());
     juce::Graphics g (background);
     g.fillAll (col::bg0);
-    // a soft candy glow behind the wheel
     const auto wc = wheel.getBounds().toFloat().getCentre();
-    juce::ColourGradient glow (juce::Colour (0xff3a1d44), wc.x, wc.y, col::bg0, wc.x + 420.0f * s, wc.y, true);
+    juce::ColourGradient glow (juce::Colour (0xff3a1d44), wc.x, wc.y, col::bg0, wc.x + 460.0f * s, wc.y, true);
     g.setGradientFill (glow);
     g.fillRect (getLocalBounds());
 
@@ -561,23 +663,30 @@ void CandyEditor::rebuildBackground()
     g.drawText ("CANDY", candyArea, juce::Justification::bottomLeft);
     g.setColour (col::faint);
     g.setFont (font (10.0f * s, true, 0.18f));
-    g.drawText (juce::String::fromUTF8 ("16 MOVES  \xc2\xb7  SPRINKLES  \xc2\xb7  SMART"), header.withTrimmedBottom (34.0f * s), juce::Justification::bottomRight);
+    g.drawText (juce::String::fromUTF8 ("16 MOVES  \xc2\xb7  SPRINKLES  \xc2\xb7  SMART  \xc2\xb7  PLAYABLE"), header.withTrimmedBottom (34.0f * s),
+                juce::Justification::bottomRight);
     g.setColour (col::quiet);
     g.setFont (font (11.0f * s, true, 0.18f));
     g.drawText ("EAR CANDY ON EVERY TURNAROUND", header.withTrimmedBottom (18.0f * s), juce::Justification::bottomRight);
 
+    // MIDI hint under the wheel
+    g.setColour (col::faint);
+    g.setFont (font (10.0f * s, true, 0.14f));
+    g.drawText (juce::String::fromUTF8 ("CLICK A SLICE TO EDIT  \xc2\xb7  DOUBLE-CLICK = ON/OFF  \xc2\xb7  MIDI C3 TO D#4 PLAYS THE SLICES, B2 = FIRE"),
+                juce::Rectangle<float> (14.0f * s, 722.0f * s, 616.0f * s, 16.0f * s), juce::Justification::centred);
+
     // ---- right control card
-    auto card = juce::Rectangle<float> (622.0f * s, 82.0f * s, 396.0f * s, 528.0f * s);
+    auto card = juce::Rectangle<float> (kCardX * s, kCardY * s, kCardW * s, kCardH * s);
     g.setColour (col::bg1.withAlpha (0.92f));
     g.fillRoundedRectangle (card, 14.0f * s);
     g.setColour (col::line);
     g.drawRoundedRectangle (card.reduced (0.5f), 14.0f * s, 1.0f);
     g.setColour (col::quiet);
     g.setFont (font (10.5f * s, true, 0.18f));
-    g.drawText ("PRESET", juce::Rectangle<float> (642.0f * s, 92.0f * s, 200.0f * s, 14.0f * s), juce::Justification::left);
+    g.drawText ("PRESET", juce::Rectangle<float> (kIn * s, 92.0f * s, 200.0f * s, 14.0f * s), juce::Justification::left);
     g.setColour (col::line);
-    for (float y : { 326.0f, 446.0f, 500.0f })
-        g.drawHorizontalLine ((int) (y * s), 642.0f * s, 998.0f * s);
+    for (float y : { 326.0f, 448.0f, 574.0f, 628.0f })
+        g.drawHorizontalLine ((int) (y * s), kIn * s, (kIn + kInW) * s);
 }
 
 void CandyEditor::paint (juce::Graphics& g)
@@ -585,6 +694,36 @@ void CandyEditor::paint (juce::Graphics& g)
     if (background.getWidth() != getWidth() || background.getHeight() != getHeight()) rebuildBackground();
     g.drawImageAt (background, 0, 0);
     const float s = scale;
+
+    // MOVE panel text
+    {
+        const auto hue = col::family (candy::fxFamily (selectedFx));
+        auto r = juce::Rectangle<float> (kIn * s, 456.0f * s, 300.0f * s, 26.0f * s);
+        g.setColour (hue);
+        g.setFont (font (20.0f * s, true, 0.1f));
+        g.drawText (candy::fxName (selectedFx), r, juce::Justification::centredLeft);
+        g.setColour (hue.withAlpha (0.75f));
+        g.setFont (font (9.5f * s, true, 0.18f));
+        g.drawText (col::familyName (candy::fxFamily (selectedFx)), r.withTrimmedLeft (juce::GlyphArrangement::getStringWidth (font (20.0f * s, true, 0.1f), candy::fxName (selectedFx)) + 12.0f * s),
+                    juce::Justification::centredLeft);
+        juce::String tip (moveTip (selectedFx));
+        tip = tip.fromFirstOccurrenceOf (": ", false, false);
+        tip = tip.substring (0, 1).toUpperCase() + tip.substring (1);
+        g.setColour (col::quiet);
+        g.setFont (font (12.0f * s));
+        g.drawFittedText (tip, juce::Rectangle<float> (kIn * s, 484.0f * s, 300.0f * s, 38.0f * s).toNearestInt(), juce::Justification::topLeft, 2);
+        g.setColour (col::text);
+        g.setFont (font (11.0f * s, true, 0.12f));
+        g.drawText ("MIDI  " + CandyProcessor::noteName (CandyProcessor::noteForMove (selectedFx)),
+                    juce::Rectangle<float> (746.0f * s, 530.0f * s, 200.0f * s, 28.0f * s), juce::Justification::centredLeft);
+        g.setColour (col::quiet);
+        g.setFont (font (10.5f * s, true, 0.16f));
+        auto ar = juce::Rectangle<float> (980.0f * s, 540.0f * s, 104.0f * s, 28.0f * s);
+        g.drawText ("AMOUNT", ar.removeFromTop (13.0f * s), juce::Justification::centred);
+        g.setColour (col::text);
+        g.setFont (font (13.0f * s, true));
+        g.drawText (juce::String (juce::roundToInt (moveAmount.getValue())) + " %", ar, juce::Justification::centred);
+    }
 
     // listening meters (what SMART hears)
     {
@@ -606,7 +745,7 @@ void CandyEditor::paint (juce::Graphics& g)
     }
 
     // footer
-    auto foot = getLocalBounds().toFloat().removeFromBottom (32.0f * s).reduced (26.0f * s, 0);
+    auto foot = getLocalBounds().toFloat().removeFromBottom (38.0f * s).reduced (26.0f * s, 0);
     g.setColour (footerText.contains ("UNOPTIMISED") ? col::candy.meterHot : col::faint);
     g.setFont (font (10.0f * s, true, 0.12f));
     g.drawText (footerText, foot, juce::Justification::centredLeft);
@@ -621,27 +760,30 @@ void CandyEditor::resized()
     auto R = [s] (float x, float y, float w, float h) { return juce::Rectangle<float> (x * s, y * s, w * s, h * s).toNearestInt(); };
 
     wheel.scale = s;
-    wheel.setBounds (R (14, 72, 600, 536));
+    wheel.setBounds (R (14, 76, 616, 644));
 
-    prevPreset.setBounds (R (642, 110, 40, 38));
-    preset.setBounds (R (690, 110, 260, 38));
-    nextPreset.setBounds (R (958, 110, 40, 38));
+    prevPreset.setBounds (R (kIn, 110, 40, 38));
+    preset.setBounds (R (kIn + 48, 110, kInW - 96, 38));
+    nextPreset.setBounds (R (kIn + kInW - 40, 110, 40, 38));
 
     for (auto* k : { &density, &sprinkles, &mix, &tail, &duck, &combo, &variation, &output, &bpm }) k->scale = s;
-    density.setBounds (R (650, 160, 170, 160));
-    sprinkles.setBounds (R (820, 160, 170, 160));
-    mix.setBounds (R (642, 334, 89, 106));
-    tail.setBounds (R (731, 334, 89, 106));
-    duck.setBounds (R (820, 334, 89, 106));
-    combo.setBounds (R (909, 334, 89, 106));
+    density.setBounds (R (kIn + 10, 158, 190, 162));
+    sprinkles.setBounds (R (kIn + 220, 158, 190, 162));
+    mix.setBounds (R (kIn, 334, 105, 108));
+    tail.setBounds (R (kIn + 105, 334, 105, 108));
+    duck.setBounds (R (kIn + 210, 334, 105, 108));
+    combo.setBounds (R (kIn + 315, 334, 105, 108));
 
-    every.setBounds (R (642, 456, 174, 34));
-    length.setBounds (R (824, 456, 174, 34));
+    moveOn.setBounds (R (kIn, 530, 72, 30));
+    moveAmount.setBounds (R (996, 456, 72, 84));
 
-    smart.setBounds (R (642, 508, 80, 32));
-    lock.setBounds (R (728, 508, 80, 32));
-    variation.setBounds (R (816, 506, 62, 92));
-    output.setBounds (R (876, 506, 62, 92));
-    bpm.setBounds (R (936, 506, 62, 92));
+    every.setBounds (R (kIn, 586, 205, 34));
+    length.setBounds (R (kIn + 215, 586, 205, 34));
+
+    smart.setBounds (R (kIn, 640, 88, 32));
+    lock.setBounds (R (kIn + 98, 640, 88, 32));
+    variation.setBounds (R (874, 636, 70, 102));
+    output.setBounds (R (944, 636, 70, 102));
+    bpm.setBounds (R (1014, 636, 70, 102));
     background = {};
 }

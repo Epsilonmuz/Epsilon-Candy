@@ -54,6 +54,7 @@
   .hint { color:var(--faint); font-size:12px; }
   .legend { display:flex; gap:16px; flex-wrap:wrap; margin-top:6px; justify-content:center; }
   .legend span { font-size:11px; letter-spacing:.14em; font-weight:700; }
+  #movePanel input[type=range] { accent-color: var(--mv, var(--accent)); }
   footer { color:var(--faint); font-size:11px; letter-spacing:.12em; padding:0 30px 24px; }
   @media (max-width: 900px) { main { grid-template-columns: 1fr; } .knobs { grid-template-columns:repeat(2,1fr); } }
 </style>
@@ -72,7 +73,8 @@
         <span style="color:var(--pink)">RHYTHM</span><span style="color:var(--sky)">SPACE</span>
         <span style="color:var(--lilac)">PITCH + SPEED</span><span style="color:var(--butter)">TONE</span>
       </div>
-      <p class="hint" style="text-align:center;margin:6px 0 0">Click a slice to switch a move on or off. Click the middle to FIRE.</p>
+      <p class="hint" style="text-align:center;margin:6px 0 0">Click a slice to edit it · double-click = on/off · click the middle to FIRE<br>
+        <b style="color:var(--muted)">Play it:</b> keys <b>Q W E R T Y U I</b> and <b>A S D F G H J K</b> play the slices (hold = longer) · <b>Space</b> = FIRE</p>
     </div>
     <div class="card" style="margin-top:18px">
       <div class="row">
@@ -106,6 +108,14 @@
         <div class="knob hero spr"><label>SPRINKLES<output id="sprinklesOut"></output></label><input id="sprinkles" type="range" min="0" max="100" step="1"></div>
       </div>
       <div class="knobs" id="knobs"></div>
+      <hr>
+      <div id="movePanel">
+        <div class="row"><b id="mvName" style="font-size:19px;letter-spacing:.08em"></b><span id="mvFam" class="label"></span>
+          <span class="label" style="margin-left:auto">KEY <b id="mvKey" style="color:var(--ink)"></b> · MIDI <b id="mvMidi" style="color:var(--ink)"></b></span></div>
+        <div id="mvDesc" class="hint" style="margin:6px 0 10px;min-height:36px"></div>
+        <div class="row"><button id="mvOn" class="toggle on" title="Switch this move on or off">ON</button>
+          <div class="knob" style="flex:1"><label>AMOUNT<output id="mvAmtOut"></output></label><input id="mvAmt" type="range" min="0" max="100" step="1" value="100"></div></div>
+      </div>
       <hr>
       <div class="row">
         <select id="every"><option value="1">Every bar</option><option value="2" selected>Every 2 bars</option><option value="4">Every 4 bars</option><option value="8">Every 8 bars</option></select>

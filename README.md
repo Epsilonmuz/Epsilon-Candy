@@ -1,6 +1,8 @@
 # EPSILON CANDY
 
-**Ear candy on every turnaround.** Put it on a beat, a vocal or a whole mix. Every 1, 2, 4 or 8 bars, right before the next downbeat, Candy listens to the bar and drops in a move from a wheel of **16**. It can chain two moves (**COMBO**) and scatter micro candy on the hits inside the bar (**SPRINKLES**). Then it gets out of the way for the drop.
+**Ear candy on every turnaround.** Put it on a beat, a vocal or a whole mix. Every 1, 2, 4 or 8 bars, right before the next downbeat, Candy listens to the bar and drops in a move from a wheel of **16**. It can chain two moves (**COMBO**) and scatter micro candy on the hits inside the bar (**SPRINKLES**). It's also **playable**: MIDI notes, or your computer keyboard in the lab, fire any move exactly where you want it. Then it gets out of the way for the drop.
+
+**[Read the manual](docs/MANUAL.md)**
 
 ![Epsilon Candy](docs/images/plugin.png)
 
@@ -13,16 +15,16 @@
 
 ## The Candy Wheel: 16 moves in 4 families
 
-Click a slice to switch a move on or off. The slice lights up while its move plays, and the next move in a combo gets a dashed outline.
+Click a slice to select it: the MOVE panel shows its own **ON** switch, **AMOUNT** (its strength) and MIDI note. Double-click toggles it. The slice lights up while its move plays, and the next move in a combo gets a dashed outline.
 
 | Family | Move | What you hear | Under the hood |
 |---|---|---|---|
-| **RHYTHM** | STUTTER | the last hit repeats and speeds up, 1/8 to 1/16 to 1/32 | onset detector finds the hit; ratchet slices with 1.5 ms edge fades |
+| **RHYTHM** | STUTTER | the last hit repeats and speeds up, 1/8 to 1/16 to 1/32 | grid-locked slices (snaps to a detected hit within 25 ms of the grid), 1.5 ms edge fades |
 | | ROLL | a stutter that climbs a semitone every repeat | Hermite-resampled slices, pitch steps of 2^(1/12) |
 | | GATE | the turnaround chopped into a 16-step trance gate | seeded 16-step pattern (downbeats always open), 1.5 ms smoothing |
 | | PAN | the sound bounces L/R, faster and faster | equal-power auto-pan, 1/8 to 1/16 to 1/32 |
 | **SPACE** | THROW | flies into a ping-pong echo that keeps ringing | modulated fractional delay, dotted 1/8 at host tempo, band-limited saturating loop |
-| | REVERSE | the bar plays backwards and swells into the one | reversed history with a smoothstep swell, sent into the space |
+| | REVERSE | the bar plays backwards with its own reverb, swelling into the one | true reverse reverb: a 100%-wet FDN of the input kept in its own history and read backwards |
 | | FREEZE | the moment before becomes a shimmering pad | STFT spectral freeze: Hann-windowed FFT, phase-vocoder resynthesis with phase drift |
 | | JET | jet-plane flanger whoosh | 0.2 to 7 ms swept delay with 0.72 feedback, stereo offset |
 | **PITCH + SPEED** | TAPE STOP | turntable brake | 4-point Hermite resampling, wow, low-pass closing with the platter |
@@ -32,7 +34,7 @@ Click a slice to switch a move on or off. The slice lights up while its move pla
 | **TONE** | SWEEP | a high-pass climbs, then the mix slams back | zero-delay-feedback (TPT) state-variable filter, rising resonance, stereo offset |
 | | CRUSH | falls apart, then snaps back | sample-rate reduction to about 1 kHz, bit depth to about 2.5 bits |
 | | UNDERWATER | sinks under a resonant low-pass, surfaces on the one | TPT low-pass 18 kHz to 220 Hz with rising Q |
-| | RADIO | squeezed into a small, driven speaker | band-pass 450 Hz to 3 kHz plus soft-saturation drive |
+| | RADIO | squeezed into a small, driven speaker | band-pass 450 Hz to 3 kHz plus ADAA anti-aliased saturation (no oversampling, no latency) |
 
 Behind every move: an **8-line FDN reverb** (Hadamard mixing, modulated lines, damping) for TAIL, and **DUCK**, which pulls the echoes and space down while your dry audio plays.
 
@@ -41,9 +43,17 @@ Behind every move: an **8-line FDN reverb** (Hadamard mixing, modulated lines, d
 * **SPRINKLES** puts micro candy on hits *inside* the bar, not only at the turnaround. A snare flicks into the echo (ECHO), a hit blooms into the space (SPACE), a hat hops left or right (PAN), or a stab gets cut short (CHOP). The onset detector finds the hits.
 * **COMBO** is the chance that a turnaround chains two moves: the first half gets one, the second half another (for example REVERSE + STUTTER).
 
+## Play it
+
+* **MIDI:** C3 to D#4 play the 16 slices in wheel order (C3 = STUTTER), and B2 = FIRE. Hold a note to let the move run its LENGTH; let go to cut it. Sample-accurate. In FL Studio, draw notes in the piano roll on a MIDI Out channel pointed at Candy.
+* **Lab:** keys Q W E R T Y U I / A S D F G H J K play the slices. Space = FIRE.
+* Playing works even when a slice is switched off, so a move can be kept for hand-placed moments only.
+
 ## Presets
 
 Candy Shop · Trap Turnarounds · Drill Glitch · Dembow Fills · Vocal Sparkle · Lo-Fi Tape · Cinematic Drops · Sprinkles Only · Sugar Rush. They also show as host programs in your DAW.
+
+**Your presets:** *Save preset...* in the preset menu saves to `Documents/Epsilon Sounds/Candy Presets`. They appear under *Your presets*, and *Delete* and *Show presets folder* are in the same menu.
 
 ## SMART and LOCK
 
@@ -61,6 +71,7 @@ Candy Shop · Trap Turnarounds · Drill Glitch · Dembow Fills · Vocal Sparkle 
 | SPRINKLES | how much micro candy lands on the hits inside the bar |
 | MIX / TAIL / DUCK | how hard moves hit / how much space they bloom into / how much the echoes and space duck under the dry audio |
 | COMBO | the chance a turnaround chains two moves |
+| MOVE panel | the selected slice: ON, AMOUNT (its own strength), MIDI note |
 | EVERY / LENGTH | 1, 2, 4 or 8 bars / 1/4 beat to 2 beats (moves always end on the downbeat) |
 | VARIATION / OUTPUT / FREE BPM | the LOCK pattern / output level / the tempo when the DAW is stopped or in the standalone app |
 
@@ -80,10 +91,10 @@ Same wheel, presets and controls as the plugin. Play the demo beat, drums or pad
 
 ## Tests (CI on every push)
 
-* `Tests/EngineTests.cpp`: all 16 moves at 44.1, 48 and 96 kHz on drums and pads (fires, changes the audio, finite, under 0 dBFS, CPU budget). Also bit-exact null with no moves, LOCK determinism (with sprinkles and combos on), SMART choosing the rhythm family on drums and the pitch family on pads, sprinkles, combos, mono, silence, loop re-arm and FREEZE level.
-* `Tests/ProcessorTests.cpp`: fake host at 140 BPM, bus layouts, zero latency, permanent parameter IDs, every factory preset, state round trip, editor snapshot and redraw benchmark.
+* `Tests/EngineTests.cpp`: all 16 moves at 44.1, 48 and 96 kHz on drums and pads (fires, changes the audio, finite, under 0 dBFS, CPU budget). Also bit-exact null with no moves, LOCK determinism (with sprinkles and combos on), SMART choosing the rhythm family on drums and the pitch family on pads, sprinkles, combos, per-move AMOUNT (0% = bit-exact), note-on/note-off playing, mono, silence, loop re-arm and FREEZE level.
+* `Tests/ProcessorTests.cpp`: fake host at 140 BPM, bus layouts, zero latency, permanent parameter IDs, every factory preset, MIDI notes playing their slices, user preset save/load/delete, state round trip, editor snapshot and redraw benchmark.
 * pluginval strictness 5 (macOS and Windows). Engine CPU is measured on an Intel Mac and on Apple Silicon.
-* Lab: headless Chrome plays the demo, checks moves fire, then renders 8 bars twice and checks the renders are sample-identical.
+* Lab: headless Chrome plays the demo, checks moves fire, plays a move from the keyboard, uploads a WAV, then renders 8 bars twice and checks the renders are sample-identical.
 
 ## Layout
 

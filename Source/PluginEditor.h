@@ -41,11 +41,13 @@ public:
     void mouseMove (const juce::MouseEvent&) override;
     void mouseExit (const juce::MouseEvent&) override;
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseDoubleClick (const juce::MouseEvent&) override;
 
     void setEnabledMask (unsigned mask) { if (mask != enabledMask) { enabledMask = mask; cacheValid = false; repaint(); } }
     void setCycle (int newBars, int newBpb) { if (newBars != bars || newBpb != bpb) { bars = newBars; bpb = newBpb; cacheValid = false; repaint(); } }
 
-    std::function<void (int fx)> onToggle;
+    std::function<void (int fx)> onToggle, onSelect;
+    int selected = -1;     // move shown in the MOVE panel
     FireButton fire;
     float scale = 1.0f, pos = 0.0f, windowStart = 0.75f, progress = 0.0f, sparkle = 0.0f;
     int active = -1, last = -1, reason = 0, queued = -1, sprinkle = -1, lastSprinkle = -1;
@@ -80,6 +82,10 @@ private:
     unsigned currentMask() const;
     void refreshPresetBox();
     juce::Rectangle<float> meterArea() const;
+    void selectMove (int fx);
+    void rebuildPresetMenu();
+    void presetChosen();
+    void savePresetDialog();
     void rebuildBackground();
 
     CandyProcessor& proc;
@@ -90,6 +96,14 @@ private:
     juce::TextButton smart { "SMART" }, lock { "LOCK" };
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> smartAtt, lockAtt;
     candy::ui::KnobBox density, sprinkles, mix, tail, duck, combo, variation, output, bpm;
+    // MOVE panel: the selected slice's switch, amount and MIDI note
+    int selectedFx = candy::Stutter;
+    juce::TextButton moveOn { "ON" };
+    juce::Slider moveAmount;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> moveOnAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> moveAmountAtt;
+    juce::Array<juce::File> userFiles;
+    juce::String shownPresetName;
     juce::ComboBox every, length;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> everyAtt, lengthAtt;
     juce::TooltipWindow tips { this, 600 };
@@ -100,6 +114,6 @@ private:
     std::atomic<bool> maskDirty { true };
     int shownPreset = -1;
 
-    static constexpr int baseW = 1040, baseH = 640;
+    static constexpr int baseW = 1120, baseH = 790;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CandyEditor)
 };

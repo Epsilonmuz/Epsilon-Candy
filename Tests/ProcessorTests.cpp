@@ -5,6 +5,7 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include <cstdio>
+#include <cstdlib>
 
 static int failures = 0;
 #define CHECK(cond, ...) do { if (! (cond)) { ++failures; std::printf ("  FAIL: " __VA_ARGS__); std::printf ("\n"); } } while (0)
@@ -34,7 +35,7 @@ int main (int argc, char** argv)
     // parameter IDs are permanent (saved sessions)
     for (auto* id : { "density", "every", "length", "mix", "tail", "output", "bpm", "duck", "smart", "lock", "variation",
                       "stutter", "reverse", "tapestop", "throw", "sweep", "crush", "freeze", "rise",
-                      "sprinkles", "combo", "roll", "gate", "pan", "jet", "rewind", "drop", "underwater", "radio" })
+                      "sprinkles", "combo", "amt_stutter", "amt_radio", "roll", "gate", "pan", "jet", "rewind", "drop", "underwater", "radio" })
         CHECK (proc->apvts.getParameter (id) != nullptr, "missing parameter %s", id);
 
     // layouts
@@ -103,6 +104,75 @@ int main (int argc, char** argv)
     CHECK (proc->apvts.getRawParameterValue ("gate")->load() > 0.5f && proc->apvts.getRawParameterValue ("freeze")->load() < 0.5f,
            "Drill Glitch move set wrong");
     proc->setCurrentProgram (0);
+
+    // amounts exist and presets reset them to 100 %
+    for (int f = 0; f < candy::NumFx; ++f)
+        CHECK (proc->apvts.getParameter (CandyProcessor::amountId (f)) != nullptr, "missing amount for %s", candy::fxName (f));
+    proc->apvts.getParameter ("amt_jet")->setValueNotifyingHost (0.2f);
+    proc->setCurrentProgram (1);
+    CHECK (proc->apvts.getRawParameterValue ("amt_jet")->load() > 99.0f, "preset did not reset JET amount");
+    proc->setCurrentProgram (0);
+
+    // MIDI: C3 + slot plays that slice, note-off ends it, B2 fires
+    CHECK (proc->acceptsMidi(), "plugin must accept MIDI");
+    {
+        proc->setPlayConfigDetails (2, 2, 48000.0, 512);
+        proc->prepareToPlay (48000.0, 512);
+        juce::AudioBuffer<float> b (2, 512);
+        juce::MidiBuffer m;
+        auto block = [&] (juce::MidiBuffer& mb)
+        {
+            for (int c = 0; c < 2; ++c) for (int i = 0; i < 512; ++i) b.setSample (c, i, 0.3f * (float) std::sin (0.03 * i));
+            proc->processBlock (b, mb);
+            host.ppq += 512.0 * host.bpm / (60.0 * 48000.0);
+        };
+        proc->apvts.getParameter ("density")->setValueNotifyingHost (0.0f);
+        block (m);
+        for (int slot : { 0, 5, 10, 15 })
+        {
+            const int fx = candy::wheelOrder()[slot];
+            juce::MidiBuffer on; on.addEvent (juce::MidiMessage::noteOn (1, CandyProcessor::kFirstMoveNote + slot, (juce::uint8) 100), 100);
+            block (on);
+            CHECK (proc->engine.status.activeFx.load() == fx, "note %d should play %s (got %d)", CandyProcessor::kFirstMoveNote + slot,
+                   candy::fxName (fx), proc->engine.status.activeFx.load());
+            juce::MidiBuffer off; off.addEvent (juce::MidiMessage::noteOff (1, CandyProcessor::kFirstMoveNote + slot), 10);
+            block (off); block (m);
+            CHECK (proc->engine.status.activeFx.load() == -1, "note-off did not end %s", candy::fxName (fx));
+        }
+        const int before = proc->engine.status.firedCount.load();
+        juce::MidiBuffer fire; fire.addEvent (juce::MidiMessage::noteOn (1, CandyProcessor::kFireNote, (juce::uint8) 100), 0);
+        block (fire);
+        CHECK (proc->engine.status.firedCount.load() == before + 1, "B2 did not FIRE");
+        std::printf ("MIDI: notes play their slices, note-off ends them, B2 fires\n");
+        proc->releaseResources();
+        proc->setCurrentProgram (0);
+    }
+
+    // user presets: save, list, load, delete (in a temp folder)
+    {
+        auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("candy-preset-test-" + juce::String (juce::Random().nextInt (1000000)));
+       #if JUCE_WINDOWS
+        _putenv_s ("EPSILON_CANDY_PRESET_DIR", dir.getFullPathName().toRawUTF8());
+       #else
+        setenv ("EPSILON_CANDY_PRESET_DIR", dir.getFullPathName().toRawUTF8(), 1);
+       #endif
+        proc->apvts.getParameter ("tail")->setValueNotifyingHost (proc->apvts.getParameter ("tail")->convertTo0to1 (77.0f));
+        CHECK (proc->saveUserPreset ("My Test / Candy"), "saveUserPreset failed");
+        const auto files = proc->userPresets();
+        CHECK (files.size() == 1, "expected 1 user preset, found %d", files.size());
+        proc->setCurrentProgram (0);
+        CHECK (std::abs (proc->apvts.getRawParameterValue ("tail")->load() - 77.0f) > 1.0f, "factory preset should have changed tail");
+        if (files.size() == 1)
+        {
+            CHECK (proc->loadUserPreset (files[0]), "loadUserPreset failed");
+            CHECK (std::abs (proc->apvts.getRawParameterValue ("tail")->load() - 77.0f) < 0.6f, "user preset did not restore tail");
+            CHECK (proc->userPresetActive && proc->currentPresetName.contains ("My Test"), "user preset name not shown");
+            CHECK (proc->deleteUserPreset (files[0]) && proc->userPresets().isEmpty(), "deleteUserPreset failed");
+        }
+        dir.deleteRecursively();
+        std::printf ("user presets: save, load, delete ok\n");
+        proc->setCurrentProgram (0);
+    }
 
     // state round trip
     proc->apvts.getParameter ("variation")->setValueNotifyingHost (0.5f);

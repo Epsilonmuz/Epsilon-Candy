@@ -69,6 +69,23 @@ try {
                            let p = 0, bad = 0; for (const v of d) { if (!Number.isFinite(v)) bad++; p = Math.max(p, Math.abs(v)); } return { p, bad }; })()`);
   check(level.bad === 0 && level.p > 0.01 && level.p <= 1.0, `output audible and finite (peak ${level.p.toFixed(3)})`);
 
+  // play a move from the keyboard (Q = slot 0), check it is the one playing, then release it
+  const played = await js(`(async () => {
+      const fx = window.__candyLab.info.wheel[0];
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'q', code: 'KeyQ' }));
+      await new Promise(r => setTimeout(r, 250));
+      const during = window.__candyLab.status[2], reason = window.__candyLab.status[5];
+      document.dispatchEvent(new KeyboardEvent('keyup', { key: 'q', code: 'KeyQ' }));
+      await new Promise(r => setTimeout(r, 250));
+      return { fx, during, reason, after: window.__candyLab.status[2], panel: document.getElementById('mvName').textContent };
+    })()`);
+  console.log('  keyboard', JSON.stringify(played));
+  check(played.during === played.fx && played.reason === 6, 'key Q plays the first slice (PLAYED)');
+  check(played.after !== played.fx, 'key release ends the move');
+  check(played.panel === 'STUTTER', 'the played move shows in the MOVE panel');
+  await js(`(() => { const a = document.getElementById('mvAmt'); a.value = 40; a.oninput(); })()`);
+  check(await js(`document.getElementById('mvAmtOut').textContent`) === '40 %', 'AMOUNT slider works');
+
   await js(`window.__candyFire()`);
   await sleep(300);
   const shotData = await cmd('Page.captureScreenshot', { format: 'png' });

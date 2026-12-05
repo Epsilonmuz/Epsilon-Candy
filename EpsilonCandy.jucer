@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="UTF-8"?>
 
 <JUCERPROJECT id="eCdy01" name="EpsilonCandy" projectType="audioplug" useAppConfig="0"
-              addUsingNamespaceToJuceHeader="0" jucerFormatVersion="1" version="0.3.0"
+              addUsingNamespaceToJuceHeader="0" jucerFormatVersion="1" version="1.0.0"
               companyName="Epsilon Sounds" companyWebsite="https://github.com/Epsilonmuz"
               bundleIdentifier="com.epsilonsounds.candy" cppLanguageStandard="17"
               displaySplashScreen="0" reportAppUsage="0" pluginFormats="buildAU,buildStandalone,buildVST3"
-              pluginCharacteristicsValue="" pluginName="Epsilon Candy" pluginDesc="Ear candy on every turnaround"
+              pluginCharacteristicsValue="pluginWantsMidiIn" pluginName="Epsilon Candy" pluginDesc="Ear candy on every turnaround"
               pluginManufacturer="Epsilon Sounds" pluginManufacturerCode="Epsi"
-              pluginCode="Ecdy" pluginVST3Category="Fx|Delay" pluginAUMainType="'aufx'"
+              pluginCode="Ecdy" pluginVST3Category="Fx|Delay" pluginAUMainType="'aumf'"
               defines="JUCE_WEB_BROWSER=0&#10;JUCE_USE_CURL=0&#10;JUCE_VST3_CAN_REPLACE_VST2=0&#10;JUCE_DISPLAY_SPLASH_SCREEN=0">
   <MAINGROUP id="eCdyMG" name="EpsilonCandy">
     <GROUP id="ecgsrc" name="Source">

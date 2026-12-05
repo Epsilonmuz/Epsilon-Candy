@@ -30,9 +30,11 @@ EXPORT (candy_left) float* candy_left (Instance* x) { return x->L; }
 EXPORT (candy_right) float* candy_right (Instance* x) { return x->R; }
 EXPORT (candy_reset) void candy_reset (Instance* x) { x->engine.reset(); }
 EXPORT (candy_fire) void candy_fire (Instance* x) { x->engine.fireNow(); }
+EXPORT (candy_trigger) void candy_trigger (Instance* x, int fx) { x->engine.trigger (fx); }
+EXPORT (candy_release) void candy_release (Instance* x, int fx) { x->engine.release (fx); }
 
 // id: 0 density 1 everyBars 2 lengthBeats 3 mix 4 tail 5 duck 6 outGain(dB) 7 freeBpm
-//     8 smart 9 lock 10 variation 11 sprinkles 12 combo 20..35 move enabled
+//     8 smart 9 lock 10 variation 11 sprinkles 12 combo 20..35 move enabled 40..55 move amount (0..1)
 EXPORT (candy_set) void candy_set (Instance* x, int id, double v)
 {
     auto& p = x->params;
@@ -53,6 +55,7 @@ EXPORT (candy_set) void candy_set (Instance* x, int id, double v)
         case 12: p.combo = (float) v; break;
         default:
             if (id >= 20 && id < 20 + candy::NumFx) p.enabled[id - 20] = v > 0.5;
+            if (id >= 40 && id < 40 + candy::NumFx) p.amount[id - 40] = (float) v;
             break;
     }
 }

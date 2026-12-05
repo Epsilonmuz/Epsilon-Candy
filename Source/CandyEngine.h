@@ -41,7 +41,7 @@ inline const int* wheelOrder()
     return order;
 }
 enum Sprinkle : int { SprEcho = 0, SprSpace, SprPan, SprChop, NumSprinkles };
-enum Reason : int { ReasonNone = 0, ReasonBusy, ReasonSparse, ReasonTonal, ReasonManual, ReasonRandom };
+enum Reason : int { ReasonNone = 0, ReasonBusy, ReasonSparse, ReasonTonal, ReasonManual, ReasonRandom, ReasonPlayed };
 
 inline const char* fxName (int f)
 {
@@ -56,8 +56,8 @@ inline const char* sprinkleName (int k)
 }
 inline const char* reasonName (int r)
 {
-    static const char* names[] = { "", "BUSY BAR", "SPACE COMING", "SUSTAINED", "BY HAND", "DICE" };
-    return (r >= 0 && r <= ReasonRandom) ? names[r] : "";
+    static const char* names[] = { "", "BUSY BAR", "SPACE COMING", "SUSTAINED", "BY HAND", "DICE", "PLAYED" };
+    return (r >= 0 && r <= ReasonPlayed) ? names[r] : "";
 }
 
 struct Params
@@ -74,6 +74,7 @@ struct Params
     bool lock = true;           // deterministic per cycle
     int variation = 1;          // 1..99 seed for LOCK
     float sprinkles = 0.25f;    // 0..1 chance of micro candy on hits inside the bar
+    float amount[NumFx] = { 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1 };   // per-move strength 0..1
     float combo = 0.25f;        // 0..1 chance a turnaround chains two moves
     bool enabled[NumFx] = { true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true };
 };
@@ -115,6 +116,8 @@ public:
         histL.prepare ((int) (sr * 8.0)); histR.prepare ((int) (sr * 8.0));
         dlyL.prepare ((int) (sr * 3.0)); dlyR.prepare ((int) (sr * 3.0));
         verb.prepare (sr);
+        ghost.prepare (sr); ghost.setDecay (2.6f);
+        ghostL.prepare ((int) (sr * 8.0)); ghostR.prepare ((int) (sr * 8.0));
         freeze.prepare (sr);
         grains.prepare (sr);
         jetL.prepare ((int) (0.03 * sr)); jetR.prepare ((int) (0.03 * sr));
@@ -127,7 +130,8 @@ public:
     void reset()
     {
         histL.clear(); histR.clear(); dlyL.clear(); dlyR.clear();
-        verb.clear(); freeze.reset(); grains.reset(); jetL.clear(); jetR.clear(); jetW = 0;
+        verb.clear(); ghost.clear(); ghostL.clear(); ghostR.clear(); freeze.reset();
+        pendingTrigger = -1; curPpq = 0.0; radioSat[0].reset(); radioSat[1].reset(); grains.reset(); jetL.clear(); jetR.clear(); jetW = 0;
         spr = {}; queued = -1; queuedN = 0; gateSm = 1.0f; beatOnsets = 0; onsetBeat = -1;
         for (auto& f : radioF) f.reset();
         written = 0;
@@ -147,6 +151,20 @@ public:
     }
 
     void fireNow() { pendingFire.store (true); }
+
+    // Play a move now (MIDI note / key down), from the audio thread, sample-accurate at the next sample.
+    // It lasts LENGTH unless released earlier. Works whether or not the move is switched on.
+    void trigger (int fx) { if (fx >= 0 && fx < NumFx) pendingTrigger = fx; }
+    // Note off: the move, if it is still the one playing, ends with a short fade.
+    void release (int fx)
+    {
+        if (pendingTrigger == fx) pendingTrigger = -1;
+        if (ev.type == fx && ev.played)
+        {
+            ev.N = std::min (ev.N, ev.n + (int) (0.006 * sr));
+            queued = -1;
+        }
+    }
 
     void process (float* L, float* R, int n, const Params& p, const Transport& t)
     {
@@ -180,7 +198,16 @@ public:
             // ---------------- scheduler
             const long long cycle = (long long) std::floor (ppq / cycleBeats);
             const double pos = ppq - (double) cycle * cycleBeats;
-            if (pendingFire.exchange (false))
+            curPpq = ppq;
+            if (pendingTrigger >= 0)
+            {
+                const int fx = pendingTrigger;
+                pendingTrigger = -1;
+                queued = -1;
+                startEvent (fx, (int) std::max (256.0, len * spb), spb, ReasonPlayed);
+                ev.played = true;
+            }
+            else if (pendingFire.exchange (false))
             {
                 manualRng.next();
                 startEvent (pickFx (p, manualRng, true), (int) std::max (256.0, len * spb), spb, ReasonManual);
@@ -214,6 +241,13 @@ public:
             // ---------------- history
             const long long w = written;
             histL.write (w, inL); histR.write (w, inR);
+            // ghost reverb: a 100 % wet FDN of the input, kept in its own history so REVERSE can play
+            // the reverb of the last stretch backwards (true reverse reverb, no CPU spike at the turnaround)
+            {
+                float gl, gr;
+                ghost.process (inL, inR, gl, gr);
+                ghostL.write (w, gl); ghostR.write (w, gr);
+            }
             ++written;
 
             // ---------------- SPRINKLES: micro candy on hits inside the bar (never during a move)
@@ -297,6 +331,7 @@ private:
         double readPos = 0.0;
         float speedPhase = 0.0f;
         unsigned pattern = 0xffff;
+        bool played = false;
     };
     struct SprinkleState { int type = -1, n = 0, N = 1; float side = 1.0f; };
 
@@ -412,7 +447,19 @@ private:
         // STUTTER source: the most recent onset in the last beat, so the repeat starts on a hit
         const long long base = std::max<long long> (64, (long long) (spb * (ev.N >= (int) (2.0 * spb) ? 0.5 : 0.25)));
         ev.slice = (int) base;
-        ev.src = (lastOnset > written - (long long) spb && lastOnset < written - 64) ? lastOnset : written - base;
+        // STUTTER / ROLL source, locked to the grid: the last 1/16 line before now. If a detected hit
+        // sits within 25 ms of a grid line in the last beat, use the hit itself (catches early/late playing).
+        {
+            const double s16 = spb / 4.0;
+            const double frac = curPpq * 4.0 - std::floor (curPpq * 4.0);
+            const long long grid = written - (long long) std::llround (frac * s16);       // last 1/16 line
+            const long long tol = (long long) (0.025 * sr);
+            const bool onsetRecent = lastOnset > written - (long long) spb && lastOnset < written - 64;
+            const double fo = (double) (written - lastOnset) / s16;
+            const bool onGrid = onsetRecent && std::fabs ((fo - std::round (fo)) * s16 - (double) (written - grid)) < (double) tol;
+            ev.src = onGrid ? lastOnset : grid - base;
+            if (ev.src + 64 > written) ev.src = written - base;
+        }
         for (auto& m : moveF) m.reset();
         if (f == Crush) crushCount = 1e9f;
         if (f == Freeze) freeze.capture (histL, histR, written, dsp::hashMix ((std::uint64_t) written, 7));
@@ -421,11 +468,11 @@ private:
         {
             dsp::Rng pr; pr.seed (dsp::hashMix ((std::uint64_t) written, 99));
             unsigned pat = 0;
-            for (int b = 0; b < 16; ++b) if (b % 4 == 0 || pr.uni() < 0.55f) pat |= 1u << b;   // downbeats always open
+            for (int b = 0; b < 16; ++b) if (b % 4 == 0 || pr.uni() < 0.4f) pat |= 1u << b;    // downbeats always open, ~55 % closed
             ev.pattern = pat;
             gateSm = 1.0f;
         }
-        if (f == Radio) for (auto& r : radioF) r.reset();
+        if (f == Radio) { for (auto& r : radioF) r.reset(); radioSat[0].reset(); radioSat[1].reset(); }
         if (f == Jet) { jetL.clear(); jetR.clear(); }
         status.firedCount.fetch_add (1);
         status.reason.store (reason);
@@ -438,9 +485,10 @@ private:
         const float prog = (float) k / (float) N;
         const float fin = std::min (1.0f, (float) k / (0.003f * fs));
         const float fout = std::min (1.0f, (float) (N - k) / (0.004f * fs));
-        const float g = p.mix * std::min (fin, fout);
+        const float amt = dsp::clampf (p.amount[ev.type], 0.0f, 1.0f);
+        const float g = p.mix * amt * std::min (fin, fout);
         float wl = inL, wr = inR;
-        auto replace = [&] (float send) { outL = inL + g * (wl - inL); outR = inR + g * (wr - inR); sendL = wl * send; sendR = wr * send; };
+        auto replace = [&] (float send) { outL = inL + g * (wl - inL); outR = inR + g * (wr - inR); sendL = wl * send * amt; sendR = wr * send * amt; };
 
         switch (ev.type)
         {
@@ -462,11 +510,13 @@ private:
             }
             case Reverse:
             {
+                // the stretch before, backwards, plus its own reverb backwards: the reverse-reverb whoosh
                 const long long idx = ev.anchor - 1 - k;
                 const float swell = prog * prog * (3.0f - 2.0f * prog) * fout;     // smoothstep into the one
-                wl = histL.at (idx) * swell * 1.1f; wr = histR.at (idx) * swell * 1.1f;
-                outL = inL + p.mix * wl; outR = inR + p.mix * wr;
-                sendL = wl * 1.2f; sendR = wr * 1.2f;
+                wl = (histL.at (idx) * 0.8f + ghostL.at (idx) * 1.6f) * swell;
+                wr = (histR.at (idx) * 0.8f + ghostR.at (idx) * 1.6f) * swell;
+                outL = inL + p.mix * amt * wl; outR = inR + p.mix * amt * wr;
+                sendL = wl * 0.6f * amt; sendR = wr * 0.6f * amt;
                 break;
             }
             case TapeStop:
@@ -484,7 +534,7 @@ private:
                 break;
             }
             case Throw:
-                throwIn = 0.5f * (inL + inR) * std::min (fin, fout);
+                throwIn = 0.5f * (inL + inR) * std::min (fin, fout) * amt;
                 break;
             case Sweep:
             {
@@ -512,11 +562,11 @@ private:
             {
                 float a, b;
                 freeze.next (a, b, 0.18f);
-                const float swell = std::sqrt (prog) * fout * 1.3f;
+                const float swell = std::sqrt (prog) * fout * 1.6f;
                 wl = a * swell; wr = b * swell;
-                outL = inL * (1.0f - 0.35f * g * prog) + p.mix * wl;               // the pad takes the floor
-                outR = inR * (1.0f - 0.35f * g * prog) + p.mix * wr;
-                sendL = wl * 0.8f; sendR = wr * 0.8f;
+                outL = inL * (1.0f - 0.7f * g * prog) + p.mix * amt * wl;          // the pad takes the floor
+                outR = inR * (1.0f - 0.7f * g * prog) + p.mix * amt * wr;
+                sendL = wl * 0.8f * amt; sendR = wr * 0.8f * amt;
                 break;
             }
             case Rise:
@@ -602,7 +652,7 @@ private:
             }
             case Underwater:
             {
-                const float fc = 18000.0f * std::pow (220.0f / 18000.0f, std::pow (prog, 0.7f));
+                const float fc = 18000.0f * std::pow (220.0f / 18000.0f, std::pow (prog, 0.45f));
                 const float q = 1.1f + 3.2f * prog;
                 moveF[0].tick (inL, fc, q, fs); moveF[1].tick (inR, fc * 0.94f, q, fs);
                 wl = moveF[0].lp; wr = moveF[1].lp;
@@ -617,8 +667,8 @@ private:
                 const float lpf = 16000.0f - 13000.0f * narrow;
                 radioF[0].tick (moveF[0].hp, lpf, 1.2f, fs); radioF[1].tick (moveF[1].hp, lpf, 1.2f, fs);
                 const float drive = 1.0f + 5.0f * narrow;
-                wl = dsp::softSat (radioF[0].lp * drive) / std::sqrt (drive);
-                wr = dsp::softSat (radioF[1].lp * drive) / std::sqrt (drive);
+                wl = radioSat[0].process (radioF[0].lp * drive) / std::sqrt (drive);   // anti-aliased (ADAA)
+                wr = radioSat[1].process (radioF[1].lp * drive) / std::sqrt (drive);
                 replace (0.2f);
                 break;
             }
@@ -682,6 +732,11 @@ private:
     dsp::SpectralFreeze freeze;
     dsp::GrainShifter grains;
     dsp::Svf fbF[2], moveF[2], radioF[2];
+    dsp::AdaaSat radioSat[2];
+    dsp::FdnReverb ghost;
+    dsp::Ring ghostL, ghostR;
+    int pendingTrigger = -1;
+    double curPpq = 0.0;
     dsp::Ring jetL, jetR;
     long long jetW = 0;
     SprinkleState spr;
