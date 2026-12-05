@@ -17,8 +17,13 @@ let failures = 0;
 const check = (ok, msg) => { console.log((ok ? '  ok   ' : '  FAIL ') + msg); if (!ok) failures++; };
 
 let pages;
-for (let i = 0; i < 50; i++) { try { pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json(); break; } catch { await sleep(200); } }
-const page = pages.find((p) => p.type === 'page');
+// a cold runner can take a while to start Chrome: wait up to 30 s for a page target
+let page;
+for (let i = 0; i < 150 && !page; i++) {
+  try { pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json(); page = pages.find((p) => p.type === 'page'); } catch { /* not up yet */ }
+  if (!page) await sleep(200);
+}
+if (!page) { console.log('  FAIL Chrome did not start (' + chrome + ')'); proc.kill('SIGKILL'); process.exit(1); }
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 await new Promise((r) => (ws.onopen = r));
 let id = 0; const waiting = new Map(); const errors = [];
