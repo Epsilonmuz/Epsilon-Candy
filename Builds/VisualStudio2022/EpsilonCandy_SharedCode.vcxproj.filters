@@ -4893,6 +4893,9 @@
     <ClInclude Include="..\..\Source\CandyEngine.h">
       <Filter>EpsilonCandy\Source</Filter>
     </ClInclude>
+    <ClInclude Include="..\..\Source\Presets.h">
+      <Filter>EpsilonCandy\Source</Filter>
+    </ClInclude>
     <ClInclude Include="..\..\Source\CandyLookAndFeel.h">
       <Filter>EpsilonCandy\Source</Filter>
     </ClInclude>

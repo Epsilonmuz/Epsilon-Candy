@@ -27,7 +27,10 @@ juce::AudioProcessorValueTreeState::ParameterLayout CandyProcessor::createLayout
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "smart", 1 }, "Smart", true));
     l.add (std::make_unique<AudioParameterBool> (ParameterID { "lock", 1 }, "Lock", true));
     l.add (std::make_unique<AudioParameterInt> (ParameterID { "variation", 1 }, "Variation", 1, 99, 1));
-    const char* names[] = { "Stutter", "Reverse", "Tape Stop", "Throw", "Sweep", "Crush", "Freeze", "Rise" };
+    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "sprinkles", 1 }, "Sprinkles", NormalisableRange<float> (0.0f, 100.0f, 1.0f), 25.0f, pct));
+    l.add (std::make_unique<AudioParameterFloat> (ParameterID { "combo", 1 }, "Combo", NormalisableRange<float> (0.0f, 100.0f, 1.0f), 25.0f, pct));
+    const char* names[] = { "Stutter", "Reverse", "Tape Stop", "Throw", "Sweep", "Crush", "Freeze", "Rise",
+                            "Roll", "Gate", "Pan", "Jet", "Rewind", "Drop", "Underwater", "Radio" };
     for (int f = 0; f < candy::NumFx; ++f)
         l.add (std::make_unique<AudioParameterBool> (ParameterID { fxIds[f], 1 }, names[f], true));
     return l;
@@ -46,6 +49,8 @@ CandyProcessor::CandyProcessor()
     pOut = apvts.getRawParameterValue ("output");
     pBpm = apvts.getRawParameterValue ("bpm");
     pDuck = apvts.getRawParameterValue ("duck");
+    pSprinkles = apvts.getRawParameterValue ("sprinkles");
+    pCombo = apvts.getRawParameterValue ("combo");
     pSmart = apvts.getRawParameterValue ("smart");
     pLock = apvts.getRawParameterValue ("lock");
     pVar = apvts.getRawParameterValue ("variation");
@@ -85,6 +90,8 @@ void CandyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     p.outGain = juce::Decibels::decibelsToGain (pOut->load());
     p.freeBpm = pBpm->load();
     p.duck = pDuck->load() * 0.01f;
+    p.sprinkles = pSprinkles->load() * 0.01f;
+    p.combo = pCombo->load() * 0.01f;
     p.smart = pSmart->load() > 0.5f;
     p.lock = pLock->load() > 0.5f;
     p.variation = juce::roundToInt (pVar->load());
@@ -110,11 +117,49 @@ void CandyProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     engine.process (buffer.getWritePointer (0), chans > 1 ? buffer.getWritePointer (1) : nullptr, n, p, t);
 }
 
+int CandyProcessor::getNumPrograms()
+{
+    int n = 0;
+    candy::presets (n);
+    return n;
+}
+
+const juce::String CandyProcessor::getProgramName (int index)
+{
+    int n = 0;
+    const auto* table = candy::presets (n);
+    return juce::isPositiveAndBelow (index, n) ? juce::String (table[index].name) : juce::String();
+}
+
+void CandyProcessor::setCurrentProgram (int index)
+{
+    int n = 0;
+    const auto* table = candy::presets (n);
+    if (! juce::isPositiveAndBelow (index, n)) return;
+    currentPreset = index;
+    const auto& pr = table[index];
+    auto set = [this] (const char* id, float plainValue)
+    {
+        if (auto* prm = apvts.getParameter (id))
+            prm->setValueNotifyingHost (prm->convertTo0to1 (plainValue));
+    };
+    const int everyIdx = pr.everyBars >= 8 ? 3 : pr.everyBars >= 4 ? 2 : pr.everyBars >= 2 ? 1 : 0;
+    const int lenIdx = pr.lengthBeats >= 2.0 ? 3 : pr.lengthBeats >= 1.0 ? 2 : pr.lengthBeats >= 0.5 ? 1 : 0;
+    set ("density", pr.density * 100.0f); set ("mix", pr.mix * 100.0f); set ("tail", pr.tail * 100.0f);
+    set ("duck", pr.duck * 100.0f); set ("sprinkles", pr.sprinkles * 100.0f); set ("combo", pr.combo * 100.0f);
+    set ("every", (float) everyIdx); set ("length", (float) lenIdx);
+    set ("smart", pr.smart ? 1.0f : 0.0f); set ("variation", (float) pr.variation);
+    for (int f = 0; f < candy::NumFx; ++f)
+        set (fxIds[f], ((pr.moves >> f) & 1u) ? 1.0f : 0.0f);
+}
+
 juce::AudioProcessorEditor* CandyProcessor::createEditor() { return new CandyEditor (*this); }
 
 void CandyProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
-    if (auto xml = apvts.copyState().createXml())
+    auto state = apvts.copyState();
+    state.setProperty ("preset", currentPreset, nullptr);
+    if (auto xml = state.createXml())
         copyXmlToBinary (*xml, dest);
 }
 
@@ -122,7 +167,10 @@ void CandyProcessor::setStateInformation (const void* data, int size)
 {
     if (auto xml = getXmlFromBinary (data, size))
         if (xml->hasTagName (apvts.state.getType()))
+        {
             apvts.replaceState (juce::ValueTree::fromXml (*xml));
+            currentPreset = (int) apvts.state.getProperty ("preset", 0);
+        }
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new CandyProcessor(); }

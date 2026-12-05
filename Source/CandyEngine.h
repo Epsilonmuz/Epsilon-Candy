@@ -23,13 +23,36 @@
 
 namespace candy
 {
-enum Fx : int { Stutter = 0, Reverse, TapeStop, Throw, Sweep, Crush, Freeze, Rise, NumFx };
+enum Fx : int { Stutter = 0, Reverse, TapeStop, Throw, Sweep, Crush, Freeze, Rise,
+                Roll, Gate, Pan, Jet, Rewind, Drop, Underwater, Radio, NumFx };
+// The four families (colours on the wheel): rhythm, space, pitch/speed, tone.
+enum Family : int { FamRhythm = 0, FamSpace, FamPitch, FamTone };
+inline int fxFamily (int f)
+{
+    static const int fam[] = { FamRhythm, FamSpace, FamPitch, FamSpace, FamTone, FamTone, FamSpace, FamPitch,
+                               FamRhythm, FamRhythm, FamRhythm, FamSpace, FamPitch, FamPitch, FamTone, FamTone };
+    return (f >= 0 && f < NumFx) ? fam[f] : 0;
+}
+// Wheel order: each family's four moves together.
+inline const int* wheelOrder()
+{
+    static const int order[] = { Stutter, Roll, Gate, Pan,  Throw, Reverse, Freeze, Jet,
+                                 TapeStop, Rewind, Rise, Drop,  Sweep, Crush, Underwater, Radio };
+    return order;
+}
+enum Sprinkle : int { SprEcho = 0, SprSpace, SprPan, SprChop, NumSprinkles };
 enum Reason : int { ReasonNone = 0, ReasonBusy, ReasonSparse, ReasonTonal, ReasonManual, ReasonRandom };
 
 inline const char* fxName (int f)
 {
-    static const char* names[] = { "STUTTER", "REVERSE", "TAPE STOP", "THROW", "SWEEP", "CRUSH", "FREEZE", "RISE" };
+    static const char* names[] = { "STUTTER", "REVERSE", "TAPE STOP", "THROW", "SWEEP", "CRUSH", "FREEZE", "RISE",
+                                   "ROLL", "GATE", "PAN", "JET", "REWIND", "DROP", "UNDERWATER", "RADIO" };
     return (f >= 0 && f < NumFx) ? names[f] : "";
+}
+inline const char* sprinkleName (int k)
+{
+    static const char* names[] = { "ECHO", "SPACE", "PAN", "CHOP" };
+    return (k >= 0 && k < NumSprinkles) ? names[k] : "";
 }
 inline const char* reasonName (int r)
 {
@@ -50,7 +73,9 @@ struct Params
     bool smart = true;          // listen to the bar to choose the move
     bool lock = true;           // deterministic per cycle
     int variation = 1;          // 1..99 seed for LOCK
-    bool enabled[NumFx] = { true, true, true, true, true, true, true, true };
+    float sprinkles = 0.25f;    // 0..1 chance of micro candy on hits inside the bar
+    float combo = 0.25f;        // 0..1 chance a turnaround chains two moves
+    bool enabled[NumFx] = { true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true };
 };
 
 struct Transport
@@ -75,6 +100,9 @@ struct Status
     std::atomic<int> firedCount { 0 };
     std::atomic<float> busy { 0.0f }, sparse { 0.0f }, bright { 0.0f };
     std::atomic<int> onsetCount { 0 };
+    std::atomic<int> sprinkle { -1 };        // micro move playing now
+    std::atomic<int> sprinkleCount { 0 };
+    std::atomic<int> queuedFx { -1 };        // second move of a combo
 };
 
 class Engine
@@ -89,6 +117,7 @@ public:
         verb.prepare (sr);
         freeze.prepare (sr);
         grains.prepare (sr);
+        jetL.prepare ((int) (0.03 * sr)); jetR.prepare ((int) (0.03 * sr));
         dryEnv.prepare (fs, 3.0f, 160.0f);
         onFast.prepare (fs, 0.5f, 12.0f);
         onSlow.prepare (fs, 8.0f, 90.0f);
@@ -98,7 +127,9 @@ public:
     void reset()
     {
         histL.clear(); histR.clear(); dlyL.clear(); dlyR.clear();
-        verb.clear(); freeze.reset(); grains.reset();
+        verb.clear(); freeze.reset(); grains.reset(); jetL.clear(); jetR.clear(); jetW = 0;
+        spr = {}; queued = -1; queuedN = 0; gateSm = 1.0f; beatOnsets = 0; onsetBeat = -1;
+        for (auto& f : radioF) f.reset();
         written = 0;
         ev = {};
         dlyTime = dlyTarget = 0.75f * 60.0f * (float) sr / 140.0f;
@@ -144,7 +175,7 @@ public:
             const float inL = L[i], inR = R ? R[i] : L[i];
 
             // ---------------- listening: onsets + per-beat features
-            analyse (inL, inR, ppq);
+            const bool onset = analyse (inL, inR, ppq);
 
             // ---------------- scheduler
             const long long cycle = (long long) std::floor (ppq / cycleBeats);
@@ -163,7 +194,20 @@ public:
                     if (p.lock) r.seed (dsp::hashMix ((std::uint64_t) p.variation, (std::uint64_t) (cycle + 1000000)));
                     const bool hasAudio = cycleEnergy (ppq, cycleBeats, winStart) > 1.0e-8f;
                     if (hasAudio && r.uni() < p.density)
-                        startEvent (pickFx (p, r, false), (int) std::max (256.0, (cycleBeats - pos) * spb), spb, lastReason);
+                    {
+                        const int N = (int) std::max (256.0, (cycleBeats - pos) * spb);
+                        const int first = pickFx (p, r, false);
+                        const int reason = lastReason;
+                        // COMBO: chain a second move into the second half (each half at least ~1/4 beat)
+                        if (r.uni() < p.combo && N >= (int) (0.45 * spb))
+                        {
+                            const int second = pickFx (p, r, false);
+                            if (second >= 0 && second != first) { queued = second; queuedN = N - N / 2; }
+                            startEvent (first, queued >= 0 ? N / 2 : N, spb, reason);
+                        }
+                        else
+                            startEvent (first, N, spb, reason);
+                    }
                 }
             }
 
@@ -172,9 +216,31 @@ public:
             histL.write (w, inL); histR.write (w, inR);
             ++written;
 
-            float outL = inL, outR = inR, sendL = 0.0f, sendR = 0.0f, throwIn = 0.0f;
+            // ---------------- SPRINKLES: micro candy on hits inside the bar (never during a move)
+            if (onset && ev.type < 0 && spr.type < 0 && p.sprinkles > 0.0f && pos < winStart - 0.25)
+            {
+                const long long beat = (long long) std::floor (ppq);
+                if (beat != onsetBeat) { onsetBeat = beat; beatOnsets = 0; }
+                ++beatOnsets;
+                dsp::Rng& r = p.lock ? sprLockRng : freeRng;
+                if (p.lock) r.seed (dsp::hashMix ((std::uint64_t) p.variation * 7919u, (std::uint64_t) ((beat + 1000000) * 16 + beatOnsets)));
+                if (r.uni() < 0.55f * p.sprinkles)
+                {
+                    spr.type = (int) (r.uni() * (float) NumSprinkles) % NumSprinkles;
+                    spr.n = 0;
+                    spr.N = (int) (spb * (spr.type == SprEcho ? 0.25 : 0.5));
+                    spr.side = (sprSide = -sprSide);
+                    gateSm = 1.0f;
+                    status.sprinkle.store (spr.type);
+                    status.sprinkleCount.fetch_add (1);
+                }
+            }
+
+            float outL = inL, outR = inR, sendL = 0.0f, sendR = 0.0f, throwIn = 0.0f, sprSend = 0.0f;
             if (ev.type >= 0)
                 renderMove (p, inL, inR, outL, outR, sendL, sendR, throwIn, spb, fs);
+            else if (spr.type >= 0)
+                renderSprinkle (p, inL, inR, outL, outR, throwIn, sprSend, spb, fs);
 
             // ---------------- THROW: modulated ping-pong, band-limited saturating loop
             dlyTime += 0.0008f * (dlyTarget - dlyTime);                       // glides like tape
@@ -190,7 +256,7 @@ public:
 
             // ---------------- space (FDN), ducked under the dry signal
             float vl = 0.0f, vr = 0.0f;
-            verb.process (sendL * p.tail, sendR * p.tail, vl, vr);
+            verb.process (sendL * p.tail + sprSend * 0.7f, sendR * p.tail + sprSend * 0.7f, vl, vr);
             const float env = dryEnv.tick (0.5f * (inL + inR));
             const float duckG = 1.0f / (1.0f + p.duck * 10.0f * env);
             float retL = (p.mix * dL + vl) * duckG, retR = (p.mix * dR + vr) * duckG;
@@ -214,6 +280,8 @@ public:
         status.windowStart.store ((float) (winStart / cycleBeats));
         status.activeFx.store (ev.type);
         status.activeProgress.store (ev.type >= 0 ? (float) ev.n / (float) ev.N : 0.0f);
+        status.queuedFx.store (queued);
+        if (spr.type < 0) status.sprinkle.store (-1);
         status.bpm.store ((float) bpm);
         status.hostClock.store (hostClock);
         status.beatsPerBar.store (bpb);
@@ -228,13 +296,16 @@ private:
         long long anchor = 0, src = 0;
         double readPos = 0.0;
         float speedPhase = 0.0f;
+        unsigned pattern = 0xffff;
     };
+    struct SprinkleState { int type = -1, n = 0, N = 1; float side = 1.0f; };
 
     struct BeatStat { long long beat = -1; float energy = 0.0f, hf = 0.0f; int onsets = 0, samples = 0; };
 
     // ---------------------------------------------------------------- listening
-    void analyse (float l, float r, double ppq)
+    bool analyse (float l, float r, double ppq)
     {
+        bool hit = false;
         const float m = 0.5f * (l + r);
         // crude 1-pole split at ~3 kHz for brightness and onset detection
         hfLp += 0.35f * (m - hfLp);
@@ -247,9 +318,11 @@ private:
             refractory = (int) (0.06 * sr);
             status.onsetCount.fetch_add (1);
             beatStat (ppq).onsets++;
+            hit = true;
         }
         auto& b = beatStat (ppq);
         b.energy += m * m; b.hf += hf * hf; b.samples++;
+        return hit;
     }
 
     BeatStat& beatStat (double ppq)
@@ -302,6 +375,14 @@ private:
                     case TapeStop: wv = 0.25f + 0.9f * tonal; break;
                     case Freeze:   wv = 0.15f + 0.9f * tonal * (0.5f + sparse); break;
                     case Rise:     wv = 0.2f + 0.8f * tonal; break;
+                    case Roll:     wv = 0.2f + 1.1f * busy; break;
+                    case Gate:     wv = 0.2f + 1.0f * busy * (0.5f + tonal); break;
+                    case Pan:      wv = 0.3f + 0.6f * busy + 0.3f * sparse; break;
+                    case Jet:      wv = 0.25f + 0.5f * bright + 0.4f * tonal; break;
+                    case Rewind:   wv = 0.3f + 0.6f * busy; break;
+                    case Drop:     wv = 0.2f + 0.8f * tonal; break;
+                    case Underwater: wv = 0.25f + 0.6f * tonal + 0.3f * sparse; break;
+                    case Radio:    wv = 0.2f + 0.6f * bright + 0.2f * busy; break;
                     default: break;
                 }
             }
@@ -335,7 +416,17 @@ private:
         for (auto& m : moveF) m.reset();
         if (f == Crush) crushCount = 1e9f;
         if (f == Freeze) freeze.capture (histL, histR, written, dsp::hashMix ((std::uint64_t) written, 7));
-        if (f == Rise) grains.reset();
+        if (f == Rise || f == Drop) grains.reset();
+        if (f == Gate)
+        {
+            dsp::Rng pr; pr.seed (dsp::hashMix ((std::uint64_t) written, 99));
+            unsigned pat = 0;
+            for (int b = 0; b < 16; ++b) if (b % 4 == 0 || pr.uni() < 0.55f) pat |= 1u << b;   // downbeats always open
+            ev.pattern = pat;
+            gateSm = 1.0f;
+        }
+        if (f == Radio) for (auto& r : radioF) r.reset();
+        if (f == Jet) { jetL.clear(); jetR.clear(); }
         status.firedCount.fetch_add (1);
         status.reason.store (reason);
     }
@@ -438,6 +529,99 @@ private:
                 replace (0.35f);
                 break;
             }
+            case Roll:
+            {
+                // pitch-stepping stutter: every 1/16 repeat climbs a semitone
+                const int slice = std::max (64, (int) (spb / 4.0));
+                const int rep = std::min (12, k / slice);
+                const int phase = k % slice;
+                const double ratio = std::pow (2.0, rep / 12.0);
+                const long long start = (ev.src + 2LL * slice <= ev.anchor) ? ev.src : ev.anchor - 2LL * slice;
+                const int edge = std::min (slice / 4, (int) (0.0015f * fs));
+                const float env = edge > 0 ? std::min ({ 1.0f, (float) phase / (float) edge, (float) (slice - phase) / (float) edge }) : 1.0f;
+                const double pos = (double) start + (double) phase * ratio;
+                wl = histL.hermiteAt (pos) * env; wr = histR.hermiteAt (pos) * env;
+                replace (0.3f);
+                break;
+            }
+            case Gate:
+            {
+                const int step = std::max (32, (int) (spb / 4.0));
+                const int idx = (k / step) & 15;
+                const float target = ((ev.pattern >> idx) & 1u) ? 1.0f : 0.0f;
+                gateSm += (1.0f - std::exp (-1.0f / (0.0015f * fs))) * (target - gateSm);
+                wl = inL * gateSm; wr = inR * gateSm;
+                replace (0.1f);
+                break;
+            }
+            case Pan:
+            {
+                // auto-pan that speeds up: 1/8, 1/16, then 1/32 swings, equal-power
+                const double period = spb * (prog < 0.5f ? 1.0 : (prog < 0.8f ? 0.5 : 0.25));
+                ev.speedPhase += (float) (1.0 / period);
+                const float pan = std::sin (dsp::kPi * ev.speedPhase);
+                const float th = (pan + 1.0f) * 0.25f * dsp::kPi;
+                wl = inL * 1.41421356f * std::cos (th); wr = inR * 1.41421356f * std::sin (th);
+                replace (0.15f);
+                break;
+            }
+            case Jet:
+            {
+                // through-zero-style jet flanger: 0.2 - 7 ms sweep with feedback
+                const float lfo = 0.5f - 0.5f * std::cos (dsp::kTwoPi * prog);
+                const double d = (0.0002 + 0.0068 * (1.0 - lfo)) * fs;
+                const float yl = jetL.hermiteAt ((double) jetW - d), yr = jetR.hermiteAt ((double) jetW - d * 1.07);
+                jetL.write (jetW, inL + 0.72f * yl); jetR.write (jetW, inR + 0.72f * yr);
+                ++jetW;
+                wl = 0.5f * (inL + yl); wr = 0.5f * (inR + yr);
+                replace (0.2f);
+                break;
+            }
+            case Rewind:
+            {
+                // DJ spin-back: reads backwards, accelerating, pitch climbing
+                const double speed = 0.3 + 2.7 * std::pow ((double) prog, 1.3);
+                ev.readPos = std::max (ev.readPos - speed, (double) (written - histL.size() + 8));
+                moveF[0].tick (histL.hermiteAt (ev.readPos), 300.0f + 2000.0f * prog, 0.6f, fs);
+                moveF[1].tick (histR.hermiteAt (ev.readPos), 300.0f + 2000.0f * prog, 0.6f, fs);
+                wl = histL.hermiteAt (ev.readPos) - 0.4f * moveF[0].lp;          // a little thinner, like a spun record
+                wr = histR.hermiteAt (ev.readPos) - 0.4f * moveF[1].lp;
+                replace (0.25f);
+                break;
+            }
+            case Drop:
+            {
+                // the opposite of RISE: pitch dives an octave and the top closes
+                const float semis = -12.0f * std::pow (prog, 0.8f);
+                grains.next (histL, histR, written, std::pow (2.0f, semis / 12.0f), wl, wr);
+                const float fc = 18000.0f * std::pow (1500.0f / 18000.0f, prog);
+                moveF[0].tick (wl, fc, 0.8f, fs); moveF[1].tick (wr, fc, 0.8f, fs);
+                wl = moveF[0].lp * 1.1f; wr = moveF[1].lp * 1.1f;
+                replace (0.3f);
+                break;
+            }
+            case Underwater:
+            {
+                const float fc = 18000.0f * std::pow (220.0f / 18000.0f, std::pow (prog, 0.7f));
+                const float q = 1.1f + 3.2f * prog;
+                moveF[0].tick (inL, fc, q, fs); moveF[1].tick (inR, fc * 0.94f, q, fs);
+                wl = moveF[0].lp; wr = moveF[1].lp;
+                replace (0.35f);
+                break;
+            }
+            case Radio:
+            {
+                const float narrow = std::min (1.0f, prog * 3.0f);
+                moveF[0].tick (inL, 120.0f + 330.0f * narrow, 0.7f, fs);
+                moveF[1].tick (inR, 120.0f + 330.0f * narrow, 0.7f, fs);
+                const float lpf = 16000.0f - 13000.0f * narrow;
+                radioF[0].tick (moveF[0].hp, lpf, 1.2f, fs); radioF[1].tick (moveF[1].hp, lpf, 1.2f, fs);
+                const float drive = 1.0f + 5.0f * narrow;
+                wl = dsp::softSat (radioF[0].lp * drive) / std::sqrt (drive);
+                wr = dsp::softSat (radioF[1].lp * drive) / std::sqrt (drive);
+                replace (0.2f);
+                break;
+            }
             default: break;
         }
 
@@ -445,8 +629,47 @@ private:
         {
             status.lastFx.store (ev.type);
             ev.type = -1;
+            if (queued >= 0)
+            {
+                const int q = queued, qn = queuedN;
+                queued = -1;
+                startEvent (q, qn, spb, status.reason.load());
+                status.firedCount.fetch_sub (1);   // a combo counts as one turnaround
+            }
         }
-        (void) spb;
+    }
+
+    void renderSprinkle (const Params& p, float inL, float inR, float& outL, float& outR,
+                         float& throwIn, float& sprSend, double spb, float fs)
+    {
+        const int k = spr.n, N = spr.N;
+        const float fin = std::min (1.0f, (float) k / (0.002f * fs));
+        const float fout = std::min (1.0f, (float) (N - k) / (0.004f * fs));
+        const float env = std::min (fin, fout);
+        const float g = p.mix * env;
+        switch (spr.type)
+        {
+            case SprEcho:  throwIn = 0.5f * (inL + inR) * env * 0.8f; break;              // the hit flies into the echo
+            case SprSpace: sprSend = 0.5f * (inL + inR) * env * 1.4f; break;              // the hit blooms into the space
+            case SprPan:
+            {
+                const float th = (spr.side * 0.85f + 1.0f) * 0.25f * dsp::kPi;
+                const float wl = inL * 1.41421356f * std::cos (th), wr = inR * 1.41421356f * std::sin (th);
+                outL = inL + g * (wl - inL); outR = inR + g * (wr - inR);
+                break;
+            }
+            case SprChop:
+            {
+                // staccato: the hit is cut after a 1/32
+                const int open = (int) (spb / 8.0);
+                const float target = k < open ? 1.0f : 0.0f;
+                gateSm += (1.0f - std::exp (-1.0f / (0.0015f * fs))) * (target - gateSm);
+                outL = inL + g * (inL * gateSm - inL); outR = inR + g * (inR * gateSm - inR);
+                break;
+            }
+            default: break;
+        }
+        if (++spr.n >= spr.N) { spr.type = -1; gateSm = 1.0f; }
     }
 
     float lowCut (int c, float x) { lcState[c] += 0.012f * (x - lcState[c]); return lcState[c]; }
@@ -458,9 +681,15 @@ private:
     dsp::FdnReverb verb;
     dsp::SpectralFreeze freeze;
     dsp::GrainShifter grains;
-    dsp::Svf fbF[2], moveF[2];
+    dsp::Svf fbF[2], moveF[2], radioF[2];
+    dsp::Ring jetL, jetR;
+    long long jetW = 0;
+    SprinkleState spr;
+    int queued = -1, queuedN = 0, beatOnsets = 0;
+    long long onsetBeat = -1;
+    float gateSm = 1.0f, sprSide = 1.0f;
     dsp::Envelope dryEnv, onFast, onSlow;
-    dsp::Rng lockRng, freeRng, manualRng;
+    dsp::Rng lockRng, freeRng, manualRng, sprLockRng;
     long long written = 0, lastOnset = -1000000;
     int refractory = 0;
     Event ev;

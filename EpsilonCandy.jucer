@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 
 <JUCERPROJECT id="eCdy01" name="EpsilonCandy" projectType="audioplug" useAppConfig="0"
-              addUsingNamespaceToJuceHeader="0" jucerFormatVersion="1" version="0.2.0"
+              addUsingNamespaceToJuceHeader="0" jucerFormatVersion="1" version="0.3.0"
               companyName="Epsilon Sounds" companyWebsite="https://github.com/Epsilonmuz"
               bundleIdentifier="com.epsilonsounds.candy" cppLanguageStandard="17"
               displaySplashScreen="0" reportAppUsage="0" pluginFormats="buildAU,buildStandalone,buildVST3"
@@ -19,6 +19,7 @@
       <FILE id="ecf003" name="PluginEditor.cpp" compile="1" resource="0"
             file="Source/PluginEditor.cpp"/>
       <FILE id="ecf004" name="CandyEngine.h" compile="0" resource="0" file="Source/CandyEngine.h"/>
+      <FILE id="ecf006" name="Presets.h" compile="0" resource="0" file="Source/Presets.h"/>
       <FILE id="ecf005" name="CandyLookAndFeel.h" compile="0" resource="0"
             file="Source/CandyLookAndFeel.h"/>
     </GROUP>

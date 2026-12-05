@@ -1,71 +1,35 @@
 // Epsilon Candy lab - UI and audio graph. The DSP is the plugin's C++ engine in candy.wasm.
 import { makeDemo } from './demo.js';
 
-const MOVES = ['STUTTER', 'REVERSE', 'TAPE STOP', 'THROW', 'SWEEP', 'CRUSH', 'FREEZE', 'RISE'];
+const FAMILY = ['#ff5fa2', '#4fd2ff', '#a98bff', '#ffbe5c'];
+const FAMILY_NAME = ['RHYTHM', 'SPACE', 'PITCH + SPEED', 'TONE'];
 const REASONS = ['', 'BUSY BAR', 'SPACE COMING', 'SUSTAINED', 'BY HAND', 'DICE'];
-const KNOBS = [
-  { id: 'density', name: 'Density', min: 0, max: 100, step: 1, value: 60, unit: ' %', send: (v) => v / 100 },
+const SPRINKLES = ['ECHO', 'SPACE', 'PAN', 'CHOP'];
+const SMALL_KNOBS = [
   { id: 'mix', name: 'Mix', min: 0, max: 100, step: 1, value: 100, unit: ' %', send: (v) => v / 100 },
   { id: 'tail', name: 'Tail', min: 0, max: 100, step: 1, value: 30, unit: ' %', send: (v) => v / 100 },
   { id: 'duck', name: 'Duck', min: 0, max: 100, step: 1, value: 50, unit: ' %', send: (v) => v / 100 },
-  { id: 'output', name: 'Output', min: -18, max: 6, step: 0.1, value: 0, unit: ' dB', send: (v) => v },
+  { id: 'combo', name: 'Combo', min: 0, max: 100, step: 1, value: 25, unit: ' %', send: (v) => v / 100 },
   { id: 'variation', name: 'Variation', min: 1, max: 99, step: 1, value: 1, unit: '', send: (v) => v },
+  { id: 'output', name: 'Output', min: -18, max: 6, step: 0.1, value: 0, unit: ' dB', send: (v) => v },
+];
+const HERO_KNOBS = [
+  { id: 'density', value: 65, unit: ' %', send: (v) => v / 100 },
+  { id: 'sprinkles', value: 25, unit: ' %', send: (v) => v / 100 },
 ];
 
 const $ = (id) => document.getElementById(id);
 const state = { params: {}, ctx: null, node: null, src: null, analyser: null, playing: false, wasm: null, fileBuf: null, mic: null,
-                status: null, lastFired: 0, ppq: 0 };
+                status: null, lastFired: 0, lastSprinkles: 0, ppq: 0, info: null, enabled: new Set(), hover: -1, sparkle: 0, lastSpr: 0, firePulse: 0 };
 
 // ---------------------------------------------------------------- header wave (Brand Kit v3)
 {
   let d = 'M0 4';
-  for (let i = 1; i <= 48; i++) { const t = i / 48; d += ` L${(t * 114).toFixed(2)} ${(4 + Math.sin(t * Math.PI * 4) * 2.2 * (1 - t * 0.6)).toFixed(2)}`; }
+  for (let i = 1; i <= 48; i++) { const t = i / 48; d += ` L${(t * 110).toFixed(2)} ${(4 + Math.sin(t * Math.PI * 4) * 2.2 * (1 - t * 0.6)).toFixed(2)}`; }
   $('wave').setAttribute('d', d);
 }
 
-// ---------------------------------------------------------------- controls
-function send(param, value) { state.params[param] = value; if (state.node) state.node.port.postMessage({ param, value }); }
-
-const movesEl = $('moves');
-MOVES.forEach((name, i) => {
-  const b = document.createElement('button');
-  b.className = 'toggle on'; b.innerHTML = `<span class="bar"></span>${name}`; b.id = 'move' + i;
-  b.onclick = () => { b.classList.toggle('on'); send('move' + i, b.classList.contains('on')); };
-  movesEl.appendChild(b);
-  state.params['move' + i] = true;
-});
-const knobsEl = $('knobs');
-for (const k of KNOBS) {
-  const d = document.createElement('div'); d.className = 'knob';
-  d.innerHTML = `<label>${k.name.toUpperCase()}<output id="${k.id}Out"></output></label><input id="${k.id}" type="range" min="${k.min}" max="${k.max}" step="${k.step}" value="${k.value}">`;
-  knobsEl.appendChild(d);
-  const input = d.querySelector('input'), out = d.querySelector('output');
-  const upd = () => { const v = Number(input.value); out.textContent = (k.step < 1 ? v.toFixed(1) : v) + k.unit; send(k.id, k.send(v)); };
-  input.oninput = upd; upd();
-}
-for (const id of ['smart', 'lock']) {
-  $(id).onclick = () => { $(id).classList.toggle('on'); send(id, $(id).classList.contains('on')); };
-  state.params[id] = true;
-}
-$('every').onchange = () => send('every', Number($('every').value));
-$('length').onchange = () => send('length', Number($('length').value));
-$('bpmIn').onchange = () => { send('bpm', Number($('bpmIn').value)); if (state.playing) restart(); };
-send('every', 2); send('length', 1); send('bpm', 140);
-$('fire').onclick = () => { ensureAudio().then(() => state.node.port.postMessage({ fire: true })); };
-$('bypass').onclick = () => { $('bypass').classList.toggle('on'); if (state.node) state.node.port.postMessage({ bypass: $('bypass').classList.contains('on') }); };
-$('play').onclick = () => (state.playing ? stop() : play());
-$('render').onclick = render;
-$('source').onchange = () => {
-  if ($('source').value === 'file') $('file').click();
-  else if (state.playing) restart();
-};
-$('file').onchange = (e) => e.target.files[0] && loadFile(e.target.files[0]);
-document.addEventListener('dragover', (e) => e.preventDefault());
-document.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) loadFile(f); });
-
-function setStatus(t) { $('status').textContent = t; }
-
-// ---------------------------------------------------------------- audio
+// ---------------------------------------------------------------- engine info (moves, wheel order, presets) from the wasm
 async function loadWasm() {
   if (!state.wasm) {
     const r = await fetch(new URL('candy.wasm', import.meta.url));
@@ -74,7 +38,67 @@ async function loadWasm() {
   }
   return state.wasm;
 }
+async function loadInfo() {
+  const m = await WebAssembly.instantiate(await loadWasm(), { wasi_snapshot_preview1: { fd_close: () => 0, fd_seek: () => 0, fd_write: () => 0 } });
+  const ex = m.instance.exports; ex._initialize();
+  const p = ex.candy_info_json(), mem = new Uint8Array(ex.memory.buffer);
+  let e = p; while (mem[e]) e++;
+  return JSON.parse(new TextDecoder().decode(mem.slice(p, e)));
+}
 
+// ---------------------------------------------------------------- controls
+function send(param, value) { state.params[param] = value; if (state.node) state.node.port.postMessage({ param, value }); }
+
+function makeRange(k, el, out) {
+  el.min = k.min ?? 0; el.max = k.max ?? 100; el.step = k.step ?? 1; el.value = k.value;
+  const upd = () => { const v = Number(el.value); out.textContent = ((k.step ?? 1) < 1 ? v.toFixed(1) : v) + k.unit; send(k.id, k.send(v)); };
+  el.oninput = upd; upd();
+  return (v) => { el.value = v; upd(); };
+}
+const setters = {};
+for (const k of HERO_KNOBS) setters[k.id] = makeRange(k, $(k.id), $(k.id + 'Out'));
+for (const k of SMALL_KNOBS) {
+  const d = document.createElement('div'); d.className = 'knob';
+  d.innerHTML = `<label>${k.name.toUpperCase()}<output></output></label><input type="range">`;
+  $('knobs').appendChild(d);
+  setters[k.id] = makeRange(k, d.querySelector('input'), d.querySelector('output'));
+}
+for (const id of ['smart', 'lock']) {
+  $(id).onclick = () => { $(id).classList.toggle('on'); send(id, $(id).classList.contains('on')); };
+  state.params[id] = true;
+}
+setters.smart = (v) => { $('smart').classList.toggle('on', v); send('smart', v); };
+$('every').onchange = () => send('every', Number($('every').value));
+$('length').onchange = () => send('length', Number($('length').value));
+setters.every = (v) => { $('every').value = String(v); send('every', v); };
+setters.length = (v) => { $('length').value = String(v); send('length', v); };
+$('bpmIn').onchange = () => { send('bpm', Number($('bpmIn').value)); if (state.playing) restart(); };
+send('every', 2); send('length', 1); send('bpm', 140);
+
+function setMove(f, on) { if (on) state.enabled.add(f); else state.enabled.delete(f); send('move' + f, on); }
+function fire() { state.firePulse = 1; ensureAudio().then(() => state.node.port.postMessage({ fire: true })); }
+
+function applyPreset(i) {
+  const p = state.info.presets[i];
+  $('preset').value = String(i);
+  $('blurb').textContent = p.blurb;
+  setters.density(Math.round(p.density * 100)); setters.sprinkles(Math.round(p.sprinkles * 100));
+  setters.mix(Math.round(p.mix * 100)); setters.tail(Math.round(p.tail * 100)); setters.duck(Math.round(p.duck * 100));
+  setters.combo(Math.round(p.combo * 100)); setters.variation(p.variation);
+  setters.every(p.every); setters.length(p.length); setters.smart(p.smart);
+  state.info.moves.forEach((_, f) => setMove(f, ((p.moves >>> f) & 1) === 1));
+}
+
+$('bypass').onclick = () => { $('bypass').classList.toggle('on'); if (state.node) state.node.port.postMessage({ bypass: $('bypass').classList.contains('on') }); };
+$('play').onclick = () => (state.playing ? stop() : play());
+$('render').onclick = render;
+$('source').onchange = () => { if ($('source').value === 'file') $('file').click(); else if (state.playing) restart(); };
+$('file').onchange = (e) => e.target.files[0] && loadFile(e.target.files[0]);
+document.addEventListener('dragover', (e) => e.preventDefault());
+document.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) loadFile(f); });
+function setStatus(t) { $('status').textContent = t; }
+
+// ---------------------------------------------------------------- audio
 async function makeNode(ctx, extra = {}) {
   await ctx.audioWorklet.addModule(new URL('worklet.js', import.meta.url));
   return new AudioWorkletNode(ctx, 'epsilon-candy', {
@@ -92,13 +116,14 @@ async function ensureAudio() {
   state.node.connect(state.analyser).connect(ctx.destination);
   state.node.port.onmessage = (e) => { state.status = e.data.s; state.ppq = e.data.ppq; };
   window.__candyLab = state;   // for the automated browser test
+  window.__candyFire = fire;
   setStatus(`Engine running at ${ctx.sampleRate} Hz · zero latency`);
 }
 
-function sourceBuffer() {
+function sourceBuffer(ctx) {
   const kind = $('source').value, bpm = Number($('bpmIn').value);
   if (kind === 'file' && state.fileBuf) return state.fileBuf;
-  return makeDemo(state.ctx, kind === 'file' ? 'beat' : kind, bpm);
+  return makeDemo(ctx, kind === 'file' || kind === 'mic' ? 'beat' : kind, bpm);
 }
 
 async function play() {
@@ -113,19 +138,15 @@ async function play() {
     state.node.port.postMessage({ transport: { playing: true, ppq: 0, bpm } });
     setStatus('Live input · clock runs at the BPM above · use headphones to avoid feedback');
   } else {
-    const buf = sourceBuffer();
     const s = state.ctx.createBufferSource();
-    s.buffer = buf; s.loop = true;
+    s.buffer = sourceBuffer(state.ctx); s.loop = true;
     s.connect(state.node);
-    const when = state.ctx.currentTime + 0.05;
-    s.start(when);
+    s.start(state.ctx.currentTime + 0.05);
     state.src = s;
-    // start the host transport on the same block the loop starts
     setTimeout(() => state.node.port.postMessage({ transport: { playing: true, ppq: 0, bpm } }), 50);
   }
   state.playing = true; $('play').textContent = 'STOP';
 }
-
 function stop() {
   if (state.src) { try { state.src.stop?.(); } catch (_) {} state.src.disconnect(); state.src = null; }
   state.node?.port.postMessage({ transport: { playing: false } });
@@ -143,7 +164,7 @@ async function loadFile(file) {
   } catch (err) { setStatus('Could not decode that file: ' + err.message); }
 }
 
-// Offline render: the same worklet in an OfflineAudioContext, 8 bars from bar 1, LOCK makes it repeatable.
+// Offline render: the same worklet in an OfflineAudioContext, 8 bars from bar 1; LOCK makes it repeatable.
 async function render() {
   await ensureAudio();
   const bpm = Number($('bpmIn').value), sr = state.ctx.sampleRate;
@@ -151,14 +172,13 @@ async function render() {
   const off = new OfflineAudioContext(2, Math.ceil(seconds * sr), sr);
   const node = await makeNode(off, { transport: { playing: true, ppq: 0, bpm } });
   const s = off.createBufferSource();
-  s.buffer = $('source').value === 'file' && state.fileBuf ? state.fileBuf : makeDemo(off, $('source').value === 'mic' ? 'beat' : $('source').value, bpm);
-  s.loop = true; s.connect(node); node.connect(off.destination); s.start(0);
+  s.buffer = sourceBuffer(off); s.loop = true; s.connect(node); node.connect(off.destination); s.start(0);
   setStatus('Rendering 8 bars…');
   const out = await off.startRendering();
   const url = URL.createObjectURL(new Blob([wav(out)], { type: 'audio/wav' }));
   const a = document.createElement('a');
-  a.href = url; a.download = `Epsilon Candy render v${state.params.variation} ${bpm}bpm.wav`; a.click();
-  setStatus('Rendered 8 bars to WAV' + (state.params.lock ? ' (LOCK on: playback from bar 1 gives the same moves)' : ''));
+  a.href = url; a.download = `Epsilon Candy ${$('preset').selectedOptions[0]?.text || ''} ${bpm}bpm.wav`; a.click();
+  setStatus('Rendered 8 bars to WAV' + (state.params.lock ? ' (LOCK on: playback from bar 1 gives the same candy)' : ''));
   window.__candyLastRender = out;
 }
 
@@ -174,82 +194,201 @@ function wav(buf) {
   return b;
 }
 
-// ---------------------------------------------------------------- drawing
-const ring = $('ring'), rg = ring.getContext('2d');
-const scope = $('scope'), sg = scope.getContext('2d');
-let scopeData = null;
+// ---------------------------------------------------------------- the Candy Wheel
+const wheel = $('wheel'), wg = wheel.getContext('2d');
+const W = wheel.width, H = wheel.height, C = { x: W / 2, y: H / 2 };
+const D = Math.min(W, H), R_OUT = D * 0.455, R_IN = D * 0.285, R_CLOCK = R_IN - 32, FIRE_R = R_IN * 0.39, FIRE_Y = C.y + R_IN * 0.2;
+const SPAN = Math.PI * 2 / 16;
+const pol = (r, a) => ({ x: C.x + r * Math.sin(a), y: C.y - r * Math.cos(a) });
+const font = (px, bold = true) => `${bold ? 700 : 400} ${px}px "Epsilon Dial", system-ui`;
 
-function drawRing() {
-  const s = state.status || [0, 0.75, -1, 0, -1, 0, 0, 0, 0, 0, 0];
-  const [pos, win, active, prog, last, reason] = s;
-  const W = ring.width, c = W / 2, R = W * 0.44, th = W * 0.03;
-  const every = Number($('every').value), beats = every * 4;
-  rg.clearRect(0, 0, W, W);
-  rg.fillStyle = '#1f2125'; rg.strokeStyle = '#3b3f46'; rg.lineWidth = 2;
-  rg.beginPath(); rg.arc(c, c, R + th * 1.6, 0, Math.PI * 2); rg.fill(); rg.stroke();
-  const a0 = -Math.PI / 2;
-  rg.lineWidth = th; rg.strokeStyle = '#292c31';
-  rg.beginPath(); rg.arc(c, c, R, 0, Math.PI * 2); rg.stroke();
-  rg.strokeStyle = active >= 0 ? '#e58fae' : 'rgba(229,143,174,.55)';
-  rg.beginPath(); rg.arc(c, c, R, a0 + win * Math.PI * 2, a0 + Math.PI * 2); rg.stroke();
-  for (let i = 0; i < beats; i++) {
-    const bar = i % 4 === 0, a = a0 + (i / beats) * Math.PI * 2;
-    const r0 = R - th * (bar ? 1.4 : 0.9), r1 = R + th * (bar ? 0.9 : 0.4);
-    rg.strokeStyle = bar ? 'rgba(242,243,245,.8)' : 'rgba(162,167,175,.45)'; rg.lineWidth = bar ? 3 : 1.5;
-    rg.beginPath(); rg.moveTo(c + r0 * Math.cos(a), c + r0 * Math.sin(a)); rg.lineTo(c + r1 * Math.cos(a), c + r1 * Math.sin(a)); rg.stroke();
-  }
-  const a = a0 + pos * Math.PI * 2;
-  rg.strokeStyle = 'rgba(162,167,175,.5)'; rg.lineWidth = 2;
-  rg.beginPath(); rg.moveTo(c + R * 0.4 * Math.cos(a), c + R * 0.4 * Math.sin(a)); rg.lineTo(c + (R - th * 1.2) * Math.cos(a), c + (R - th * 1.2) * Math.sin(a)); rg.stroke();
-  rg.fillStyle = active >= 0 ? '#e4d3a3' : '#f2f3f5';
-  rg.beginPath(); rg.arc(c + R * Math.cos(a), c + R * Math.sin(a), th * 0.55, 0, Math.PI * 2); rg.fill();
-  rg.textAlign = 'center'; rg.textBaseline = 'middle';
-  rg.font = `700 ${W * 0.06}px "Epsilon Dial", system-ui`;
-  rg.fillStyle = active >= 0 ? '#e4d3a3' : '#a2a7af';
-  rg.fillText(active >= 0 ? MOVES[active] : last >= 0 ? 'LAST: ' + MOVES[last] : 'WAITING', c, c - W * 0.03);
-  if (active >= 0) { rg.font = `700 ${W * 0.032}px "Epsilon Dial", system-ui`; rg.fillStyle = '#e58fae'; rg.fillText(REASONS[reason] || '', c, c + W * 0.04); }
-  rg.font = `700 ${W * 0.028}px "Epsilon Dial", system-ui`; rg.fillStyle = '#6b7077';
-  rg.fillText(`${every} BAR CYCLE · ${Number($('bpmIn').value)} BPM`, c, c + W * 0.12);
+function slotPath(slot, grow = 0) {
+  const g = 0.022, a0 = slot * SPAN + g / 2, a1 = (slot + 1) * SPAN - g / 2;
+  const p = new Path2D();
+  p.arc(C.x, C.y, R_OUT + grow, a0 - Math.PI / 2, a1 - Math.PI / 2);
+  p.arc(C.x, C.y, R_IN - grow, a1 - Math.PI / 2, a0 - Math.PI / 2, true);
+  p.closePath();
+  return p;
+}
+function shade(hex, k) {
+  const n = parseInt(hex.slice(1), 16); let r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+  const f = (c) => Math.max(0, Math.min(255, Math.round(k >= 0 ? c + (255 - c) * k : c * (1 + k))));
+  return `rgb(${f(r)},${f(g)},${f(b)})`;
+}
+function slotLabel(slot, text, color) {
+  const am = slot * SPAN + SPAN / 2, rm = (R_IN + R_OUT) / 2, p = pol(rm, am), maxW = (R_OUT - R_IN) * 0.9;
+  let px = 25; wg.font = font(px);
+  while (wg.measureText(text).width > maxW && px > 14) { px -= 1; wg.font = font(px); }
+  wg.save(); wg.translate(p.x, p.y);
+  wg.rotate(am - Math.PI / 2 + (Math.sin(am) < 0 ? Math.PI : 0));
+  wg.fillStyle = color; wg.textAlign = 'center'; wg.textBaseline = 'middle'; wg.fillText(text, 0, 1);
+  wg.restore();
+}
+function curved(text, r, mid, color) {
+  const bottom = Math.cos(mid) < -0.05, dir = bottom ? -1 : 1;
+  wg.font = font(20); wg.fillStyle = color; wg.textAlign = 'center'; wg.textBaseline = 'middle';
+  const ws = [...text].map((c) => wg.measureText(c).width + 1.5), total = ws.reduce((a, b) => a + b, 0);
+  let a = mid - dir * total / r / 2;
+  [...text].forEach((ch, i) => {
+    const ac = a + dir * ws[i] / r / 2, p = pol(r, ac);
+    wg.save(); wg.translate(p.x, p.y); wg.rotate(bottom ? ac + Math.PI : ac); wg.fillText(ch, 0, 0); wg.restore();
+    a += dir * ws[i] / r;
+  });
 }
 
+function drawWheel() {
+  if (!state.info) return;
+  const s = state.status || [0, 0.75, -1, 0, -1, 0, 0, 0, 0, 0, 0, -1, -1, 0];
+  const [pos, win, active, prog, last, reason] = s, queued = s[11];
+  const order = state.info.wheel, moves = state.info.moves;
+  wg.clearRect(0, 0, W, H);
+  wg.fillStyle = 'rgba(0,0,0,.35)'; wg.beginPath(); wg.arc(C.x, C.y + 12, R_OUT + 20, 0, Math.PI * 2); wg.fill();
+  wg.fillStyle = '#150f1b'; wg.strokeStyle = '#3a2d45'; wg.lineWidth = 2;
+  wg.beginPath(); wg.arc(C.x, C.y, R_OUT + 12, 0, Math.PI * 2); wg.fill(); wg.stroke();
+
+  order.forEach((fx, slot) => {
+    const hue = FAMILY[moves[fx].family], on = state.enabled.has(fx), isActive = fx === active;
+    const path = slotPath(slot, isActive ? 6 : 0);
+    if (on || isActive) {
+      const am = slot * SPAN + SPAN / 2, po = pol(R_OUT, am), pi = pol(R_IN, am);
+      const g = wg.createLinearGradient(po.x, po.y, pi.x, pi.y);
+      g.addColorStop(0, shade(hue, isActive ? 0.45 : 0.15)); g.addColorStop(1, shade(hue, isActive ? 0.1 : -0.55));
+      if (isActive) { wg.save(); wg.shadowColor = hue; wg.shadowBlur = 40; wg.fillStyle = g; wg.fill(path); wg.restore(); }
+      wg.fillStyle = g; wg.fill(path);
+      wg.strokeStyle = 'rgba(255,255,255,.28)'; wg.lineWidth = 4;
+      wg.beginPath(); wg.arc(C.x, C.y, R_OUT - 4, slot * SPAN + 0.03 - Math.PI / 2, (slot + 1) * SPAN - 0.03 - Math.PI / 2); wg.stroke();
+      if (isActive) { wg.strokeStyle = '#fff'; wg.lineWidth = 3; wg.stroke(path); }
+    } else {
+      wg.fillStyle = hue + '1a'; wg.fill(path); wg.strokeStyle = hue + '48'; wg.lineWidth = 2; wg.stroke(path);
+    }
+    if (fx === queued) { wg.setLineDash([8, 8]); wg.strokeStyle = shade(hue, 0.3); wg.lineWidth = 4; wg.stroke(slotPath(slot, 4)); wg.setLineDash([]); }
+    if (slot === state.hover) { wg.strokeStyle = 'rgba(255,255,255,.5)'; wg.lineWidth = 3; wg.stroke(path); }
+    slotLabel(slot, moves[fx].name, on || isActive ? 'rgba(26,15,29,.92)' : hue + '8c');
+    if (isActive) {
+      wg.strokeStyle = '#fff'; wg.lineWidth = 6; wg.lineCap = 'round';
+      const a0 = slot * SPAN + 0.02 - Math.PI / 2;
+      wg.beginPath(); wg.arc(C.x, C.y, R_OUT + 18, a0, a0 + (SPAN - 0.04) * Math.min(1, prog)); wg.stroke(); wg.lineCap = 'butt';
+    }
+  });
+  FAMILY_NAME.forEach((n, f) => curved(n, R_OUT + 30, (f * 4 + 2) * SPAN, FAMILY[f]));
+
+  // inner disc + turnaround clock
+  wg.fillStyle = '#110c16'; wg.beginPath(); wg.arc(C.x, C.y, R_IN - 10, 0, Math.PI * 2); wg.fill();
+  wg.strokeStyle = '#261c2f'; wg.lineWidth = 12; wg.beginPath(); wg.arc(C.x, C.y, R_CLOCK, 0, Math.PI * 2); wg.stroke();
+  const every = Number($('every').value), beats = every * 4;
+  for (let i = 0; i < beats; i++) {
+    const bar = i % 4 === 0, a = i / beats * Math.PI * 2, p0 = pol(R_CLOCK - (bar ? 16 : 10), a), p1 = pol(R_CLOCK + (bar ? 16 : 8), a);
+    wg.strokeStyle = bar ? 'rgba(248,241,249,.8)' : 'rgba(182,168,191,.4)'; wg.lineWidth = bar ? 3 : 2;
+    wg.beginPath(); wg.moveTo(p0.x, p0.y); wg.lineTo(p1.x, p1.y); wg.stroke();
+  }
+  wg.strokeStyle = active >= 0 ? '#ff6fae' : 'rgba(255,111,174,.6)'; wg.lineWidth = 12;
+  wg.beginPath(); wg.arc(C.x, C.y, R_CLOCK, win * Math.PI * 2 - Math.PI / 2, Math.PI * 1.5); wg.stroke();
+  const tip = pol(R_CLOCK, pos * Math.PI * 2);
+  wg.fillStyle = '#fff'; wg.beginPath(); wg.arc(tip.x, tip.y, 12, 0, Math.PI * 2); wg.fill();
+  wg.strokeStyle = '#ff6fae'; wg.lineWidth = 3; wg.stroke();
+
+  // readout
+  wg.textAlign = 'center'; wg.textBaseline = 'middle';
+  wg.font = font(34);
+  wg.fillStyle = active >= 0 ? shade(FAMILY[moves[active].family], 0.2) : '#b6a8bf';
+  wg.fillText(active >= 0 ? moves[active].name : last >= 0 ? moves[last].name : 'READY', C.x, C.y - R_IN * 0.5);
+  wg.font = font(19); wg.fillStyle = '#b6a8bf';
+  wg.fillText(active >= 0 ? (REASONS[reason] || '') + (queued >= 0 ? '  +  ' + moves[queued].name : '') : `${every} BAR CYCLE · ${$('bpmIn').value} BPM`,
+              C.x, C.y - R_IN * 0.5 + 40);
+
+  // FIRE
+  const fr = FIRE_R * (1 - 0.04 * state.firePulse);
+  if (state.firePulse > 0) { wg.strokeStyle = `rgba(255,111,174,${0.5 * state.firePulse})`; wg.lineWidth = 6; wg.beginPath(); wg.arc(C.x, FIRE_Y, FIRE_R + 14 * (1 - state.firePulse), 0, Math.PI * 2); wg.stroke(); }
+  const fg = wg.createLinearGradient(C.x, FIRE_Y - fr, C.x, FIRE_Y + fr);
+  fg.addColorStop(0, '#ff8cc0'); fg.addColorStop(1, '#c22a73');
+  wg.fillStyle = fg; wg.beginPath(); wg.arc(C.x, FIRE_Y, fr, 0, Math.PI * 2); wg.fill();
+  const gl = wg.createLinearGradient(C.x, FIRE_Y - fr, C.x, FIRE_Y);
+  gl.addColorStop(0, 'rgba(255,255,255,.45)'); gl.addColorStop(1, 'rgba(255,255,255,0)');
+  wg.fillStyle = gl; wg.beginPath(); wg.ellipse(C.x, FIRE_Y - fr * 0.45, fr * 0.72, fr * 0.48, 0, 0, Math.PI * 2); wg.fill();
+  wg.fillStyle = '#fff'; wg.font = font(Math.round(fr * 0.45)); wg.fillText('FIRE', C.x, FIRE_Y + 3);
+
+  // sprinkles burst
+  if (state.sparkle > 0.01) {
+    for (let i = 0; i < 10; i++) {
+      const a = i / 10 * Math.PI * 2 + state.lastSpr, p = pol(R_CLOCK + 22 + 22 * (1 - state.sparkle), a);
+      wg.fillStyle = FAMILY[i % 4]; wg.globalAlpha = state.sparkle;
+      wg.beginPath(); wg.arc(p.x, p.y, 7 * state.sparkle, 0, Math.PI * 2); wg.fill();
+    }
+    wg.font = font(19); wg.fillStyle = '#ffbe5c'; wg.fillText('SPRINKLE: ' + SPRINKLES[state.lastSpr], C.x, C.y + R_IN * 0.74);
+    wg.globalAlpha = 1;
+  }
+}
+
+function canvasPoint(e) { const r = wheel.getBoundingClientRect(); return { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height }; }
+function slotAt(p) {
+  const d = Math.hypot(p.x - C.x, p.y - C.y);
+  if (d < R_IN || d > R_OUT) return -1;
+  let a = Math.atan2(p.x - C.x, C.y - p.y); if (a < 0) a += Math.PI * 2;
+  return Math.min(15, Math.floor(a / SPAN));
+}
+wheel.addEventListener('mousemove', (e) => { state.hover = slotAt(canvasPoint(e)); wheel.title = state.hover >= 0 ? state.info.moves[state.info.wheel[state.hover]].name + ' (click to switch on/off)' : ''; });
+wheel.addEventListener('mouseleave', () => { state.hover = -1; });
+wheel.addEventListener('click', (e) => {
+  const p = canvasPoint(e);
+  if (Math.hypot(p.x - C.x, p.y - FIRE_Y) < FIRE_R) return fire();
+  const s = slotAt(p);
+  if (s >= 0) { const fx = state.info.wheel[s]; setMove(fx, !state.enabled.has(fx)); }
+});
+
+// ---------------------------------------------------------------- scope + loop
+const scope = $('scope'), sg = scope.getContext('2d');
+let scopeData = null;
 function drawScope() {
-  const W = scope.width, H = scope.height;
-  sg.fillStyle = '#121316'; sg.fillRect(0, 0, W, H);
+  const SW = scope.width, SH = scope.height;
+  sg.fillStyle = '#0d0911'; sg.fillRect(0, 0, SW, SH);
   if (!state.analyser) return;
   scopeData = scopeData || new Uint8Array(state.analyser.frequencyBinCount);
   state.analyser.getByteFrequencyData(scopeData);
   const nyq = state.ctx.sampleRate / 2;
-  sg.beginPath(); sg.moveTo(0, H);
-  for (let x = 0; x < W; x++) {
-    const f = 20 * Math.pow(nyq / 20, x / W), bin = Math.min(scopeData.length - 1, Math.round(f / nyq * scopeData.length));
-    sg.lineTo(x, H - (scopeData[bin] / 255) * H * 0.95);
+  const s = state.status, hue = s && s[2] >= 0 ? FAMILY[state.info.moves[s[2]].family] : '#ff6fae';
+  sg.beginPath(); sg.moveTo(0, SH);
+  for (let x = 0; x < SW; x++) {
+    const f = 20 * Math.pow(nyq / 20, x / SW), bin = Math.min(scopeData.length - 1, Math.round(f / nyq * scopeData.length));
+    sg.lineTo(x, SH - (scopeData[bin] / 255) * SH * 0.95);
   }
-  sg.lineTo(W, H); sg.closePath();
-  const active = state.status && state.status[2] >= 0;
-  sg.fillStyle = active ? 'rgba(228,211,163,.35)' : 'rgba(229,143,174,.25)'; sg.fill();
-  sg.strokeStyle = active ? '#e4d3a3' : '#e58fae'; sg.lineWidth = 2; sg.stroke();
+  sg.lineTo(SW, SH); sg.closePath();
+  sg.fillStyle = hue + '40'; sg.fill(); sg.strokeStyle = hue; sg.lineWidth = 2; sg.stroke();
+}
+
+function logLine(html) {
+  const line = document.createElement('div'); line.innerHTML = html; $('log').prepend(line);
+  while ($('log').childElementCount > 80) $('log').lastChild.remove();
 }
 
 function tick() {
   const s = state.status;
-  if (s) {
-    const [, , active, prog, , reason, fired, busy, sparse, bright] = s;
-    MOVES.forEach((_, i) => {
-      const b = $('move' + i);
-      b.classList.toggle('firing', i === active);
-      b.firstChild.style.width = i === active ? `calc(${(prog * 100).toFixed(1)}% - 16px)` : '0';
-    });
+  if (s && state.info) {
+    const [, , active, , , reason, fired, busy, sparse, bright] = s, queued = s[11], spr = s[12], sprCount = s[13];
     [busy, sparse, bright].forEach((v, i) => { $('m' + i).style.width = Math.max(2, v * 100).toFixed(1) + '%'; });
+    const bar = String(Math.floor(state.ppq / 4) + 1).padStart(3, ' ');
     if (fired > state.lastFired && active >= 0) {
       state.lastFired = fired;
-      const bar = Math.floor(state.ppq / 4) + 1;
-      const line = document.createElement('div');
-      line.innerHTML = `bar ${String(bar).padStart(3, ' ')} · <b>${MOVES[active]}</b> · <span>${REASONS[reason] || ''}</span>`;
-      $('log').prepend(line);
-      while ($('log').childElementCount > 60) $('log').lastChild.remove();
+      const m = state.info.moves[active];
+      logLine(`bar ${bar} · <b style="color:${FAMILY[m.family]}">${m.name}</b>${queued >= 0 ? ` + <b style="color:${FAMILY[state.info.moves[queued].family]}">${state.info.moves[queued].name}</b>` : ''} · <span>${REASONS[reason] || ''}</span>`);
+    }
+    if (sprCount > state.lastSprinkles) {
+      state.lastSprinkles = sprCount;
+      if (spr >= 0) { state.sparkle = 1; state.lastSpr = spr; logLine(`bar ${bar} · <span>sprinkle</span> <b style="color:#ffbe5c">${SPRINKLES[spr]}</b>`); }
     }
   }
-  drawRing(); drawScope();
+  state.sparkle = Math.max(0, state.sparkle - 0.05);
+  state.firePulse = Math.max(0, state.firePulse - 0.06);
+  drawWheel(); drawScope();
   requestAnimationFrame(tick);
 }
-requestAnimationFrame(tick);
+
+// ---------------------------------------------------------------- start
+loadInfo().then((info) => {
+  state.info = info;
+  info.presets.forEach((p, i) => { const o = document.createElement('option'); o.value = String(i); o.textContent = p.name; $('preset').appendChild(o); });
+  $('preset').onchange = () => applyPreset(Number($('preset').value));
+  $('prev').onclick = () => applyPreset((Number($('preset').value) + info.presets.length - 1) % info.presets.length);
+  $('next').onclick = () => applyPreset((Number($('preset').value) + 1) % info.presets.length);
+  applyPreset(0);
+  requestAnimationFrame(tick);
+}).catch((err) => setStatus('Could not load the engine: ' + err.message));

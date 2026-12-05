@@ -7,22 +7,41 @@
 
 namespace candy::ui
 {
-// ---- palette (one place to re-skin the whole plugin)
+// ---- Candy colourway: the Epsilon signature controls on a deep plum body, with four candy
+// family colours. Pink is Candy's "live" accent (firing, on, dragging).
 namespace col
 {
-    // Epsilon Sounds design system v1 - Epsilon (main line) tier. Champagne = live / active only.
-    inline const epsilon_ui::Palette brand = epsilon_ui::palette (epsilon_ui::Tier::Epsilon);
-    const juce::Colour bg0     = brand.bg;          // window
-    const juce::Colour bg1     = brand.surface;     // panels
-    const juce::Colour bg2     = brand.raised;      // raised
-    const juce::Colour line    = brand.line;
-    const juce::Colour text    = brand.ink;
-    const juce::Colour quiet   = brand.inkMuted;
-    const juce::Colour faint   = epsilon_ui::faint (brand);
-    const juce::Colour accent  = brand.live;        // the cut
-    const juce::Colour amber   = brand.meterOk;     // broad layer, range handles (green: must differ from the champagne cut)
-    const juce::Colour red     = brand.meterClip;
-    const juce::Colour trim    = brand.trim;        // brushed gold: wordmark and hallmark only
+    inline epsilon_ui::Palette makePalette()
+    {
+        const auto c = [] (juce::uint32 rgb) { return juce::Colour (0xff000000u | rgb); };
+        epsilon_ui::Palette p = epsilon_ui::palette (epsilon_ui::Tier::Epsilon);
+        p.bg = c (0x110c16); p.surface = c (0x1a1321); p.raised = c (0x261c2f); p.line = c (0x3a2d45);
+        p.ink = c (0xf8f1f9); p.inkMuted = c (0xb6a8bf); p.trim = c (0xdccbe3); p.live = c (0xff6fae); p.liveInk = c (0x1a0f18);
+        p.focus = c (0xffc2de);
+        return p;
+    }
+    inline const epsilon_ui::Palette candy = makePalette();
+    const juce::Colour bg0    = candy.bg;
+    const juce::Colour bg1    = candy.surface;
+    const juce::Colour bg2    = candy.raised;
+    const juce::Colour line   = candy.line;
+    const juce::Colour text   = candy.ink;
+    const juce::Colour quiet  = candy.inkMuted;
+    const juce::Colour faint  = epsilon_ui::faint (candy);
+    const juce::Colour accent = candy.live;
+
+    // family colours: rhythm, space, pitch/speed, tone
+    inline juce::Colour family (int f)
+    {
+        static const juce::Colour fam[] = { juce::Colour (0xffff5fa2), juce::Colour (0xff4fd2ff),
+                                            juce::Colour (0xffa98bff), juce::Colour (0xffffbe5c) };
+        return fam[juce::jlimit (0, 3, f)];
+    }
+    inline const char* familyName (int f)
+    {
+        static const char* n[] = { "RHYTHM", "SPACE", "PITCH + SPEED", "TONE" };
+        return n[juce::jlimit (0, 3, f)];
+    }
 }
 
 inline juce::Font font (float size, bool bold = false, float kerning = 0.0f)
@@ -44,7 +63,7 @@ public:
         setColour (juce::ComboBox::arrowColourId, col::quiet);
         setColour (juce::PopupMenu::backgroundColourId, col::bg2);
         setColour (juce::PopupMenu::textColourId, col::text);
-        setColour (juce::PopupMenu::highlightedBackgroundColourId, col::accent.withAlpha (0.18f));
+        setColour (juce::PopupMenu::highlightedBackgroundColourId, col::accent.withAlpha (0.22f));
         setColour (juce::PopupMenu::highlightedTextColourId, col::text);
         setColour (juce::TooltipWindow::backgroundColourId, col::bg2);
         setColour (juce::TooltipWindow::textColourId, col::text);
@@ -53,72 +72,65 @@ public:
         setColour (juce::TextButton::buttonOnColourId, col::accent.withAlpha (0.18f));
         setColour (juce::TextButton::textColourOffId, col::quiet);
         setColour (juce::TextButton::textColourOnId, col::accent);
-        // preset dialogs (Save / Replace / Delete)
-        setColour (juce::AlertWindow::backgroundColourId, col::bg1);
-        setColour (juce::AlertWindow::textColourId, col::text);
-        setColour (juce::AlertWindow::outlineColourId, col::line);
-        setColour (juce::TextEditor::backgroundColourId, col::bg2);
-        setColour (juce::TextEditor::textColourId, col::text);
-        setColour (juce::TextEditor::outlineColourId, col::line);
-        setColour (juce::TextEditor::focusedOutlineColourId, col::accent);
-        setColour (juce::TextEditor::highlightColourId, col::accent.withAlpha (0.3f));
-        setColour (juce::CaretComponent::caretColourId, col::accent);
         setColour (juce::Label::textColourId, col::text);
     }
 
-    // ---- knobs: the Epsilon Sounds signature coin-edge knob (static layers cached)
+    // ---- knobs: the Epsilon Sounds signature coin-edge knob, in the Candy colourway
     void drawRotarySlider (juce::Graphics& g, int x, int y, int w, int h, float pos,
                            float, float, juce::Slider& s) override
     {
-        epsilon_ui::signature::knob (g, juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (4.0f * scale),
-                                     pos, s, epsilon_ui::Tier::Epsilon);
+        epsilon_ui::controls::State st;
+        st.hover = s.isMouseOverOrDragging();
+        st.pressed = s.isMouseButtonDown();
+        st.disabled = ! s.isEnabled();
+        auto pal = col::candy;
+        if (s.getProperties().contains ("hue"))
+            pal.live = juce::Colour ((juce::uint32) (juce::int64) s.getProperties()["hue"]);
+        epsilon_ui::controls::drawKnob (g, juce::Rectangle<float> ((float) x, (float) y, (float) w, (float) h).reduced (4.0f * scale),
+                                        pos, 0.0f, pal, st, true);
     }
 
-    // ---- toggles: signature keycaps with a lume bar; segmented groups (edges) get segment caps
+    // ---- toggles: signature keycaps with a lume bar
     void drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour&, bool over, bool down) override
     {
-        const auto pal = epsilon_ui::palette (epsilon_ui::Tier::Epsilon);
-        const int edges = (int) b.getProperties().getWithDefault ("edges", 0);   // 1 = left end, 2 = right end, 3 = middle
-        if (edges == 0) { epsilon_ui::signature::keycap (g, b, over, down, epsilon_ui::Tier::Epsilon); return; }
-        auto r = b.getLocalBounds().toFloat().reduced (0.5f);
-        const float rad = juce::jmin (7.0f, r.getHeight() * 0.25f);
-        const bool roundL = edges == 1, roundR = edges == 2;
-        juce::Path p;
-        p.addRoundedRectangle (r.getX(), r.getY(), r.getWidth(), r.getHeight(), rad, rad, roundL, roundR, roundL, roundR);
-        g.setColour (pal.bg); g.fillPath (p);
-        g.setColour (pal.line); g.strokePath (p, juce::PathStrokeType (1.0f));
-        epsilon_ui::controls::State st; st.on = b.getToggleState(); st.hover = over; st.pressed = down;
-        epsilon_ui::controls::drawSegment (g, r, pal, st);
+        epsilon_ui::controls::State st;
+        st.hover = over; st.pressed = down; st.on = b.getToggleState(); st.disabled = ! b.isEnabled();
+        const bool toggle = b.getClickingTogglesState() || b.getToggleState();
+        epsilon_ui::controls::drawKeycap (g, b.getLocalBounds().toFloat().reduced (0.5f), col::candy, st, toggle);
     }
     void drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool) override
     {
-        g.setFont (font (11.0f * scale, true, 0.08f));
-        g.setColour (b.isEnabled() ? (b.getToggleState() ? epsilon_ui::palette (epsilon_ui::Tier::Epsilon).live : col::quiet) : col::faint);
-        g.drawText (b.getButtonText(), b.getLocalBounds().withTrimmedBottom (3), juce::Justification::centred);
+        g.setFont (font (11.5f * scale, true, 0.1f));
+        g.setColour (b.isEnabled() ? (b.getToggleState() ? col::text : col::quiet) : col::faint);
+        g.drawText (b.getButtonText(), b.getLocalBounds().withTrimmedBottom (b.getClickingTogglesState() ? 4 : 0), juce::Justification::centred);
     }
 
     void drawComboBox (juce::Graphics& g, int w, int h, bool, int, int, int, int, juce::ComboBox& cb) override
     {
         auto r = juce::Rectangle<float> (0, 0, (float) w, (float) h).reduced (0.5f);
         g.setColour (col::bg2);
-        g.fillRoundedRectangle (r, 6.0f * scale);
-        g.setColour (cb.isMouseOver (true) ? col::faint : col::line);
-        g.drawRoundedRectangle (r, 6.0f * scale, 1.0f);
+        g.fillRoundedRectangle (r, 7.0f * scale);
+        g.setColour (cb.isMouseOver (true) ? col::accent.withAlpha (0.6f) : col::line);
+        g.drawRoundedRectangle (r, 7.0f * scale, 1.0f);
         const float ax = (float) w - 16.0f * scale, ay = (float) h * 0.5f;
         juce::Path arrow;
         arrow.addTriangle (ax - 4 * scale, ay - 2 * scale, ax + 4 * scale, ay - 2 * scale, ax, ay + 3 * scale);
         g.setColour (col::quiet);
         g.fillPath (arrow);
     }
-    juce::Font getComboBoxFont (juce::ComboBox&) override { return font (13.0f * scale, true); }
+    juce::Font getComboBoxFont (juce::ComboBox& cb) override
+    {
+        return font ((float) cb.getProperties().getWithDefault ("fontSize", 13.0) * scale, true);
+    }
     void positionComboBoxText (juce::ComboBox& cb, juce::Label& l) override
     {
-        l.setBounds (cb.getLocalBounds().withTrimmedRight ((int) (24 * scale)).withTrimmedLeft ((int) (6 * scale)));
+        l.setBounds (cb.getLocalBounds().withTrimmedRight ((int) (24 * scale)).withTrimmedLeft ((int) (8 * scale)));
         l.setFont (getComboBoxFont (cb));
-        l.setJustificationType (juce::Justification::centred);
+        l.setJustificationType ((bool) cb.getProperties().getWithDefault ("left", false) ? juce::Justification::centredLeft
+                                                                                         : juce::Justification::centred);
     }
     juce::Font getPopupMenuFont() override { return font (14.0f * scale); }
-    juce::Font getTextButtonFont (juce::TextButton&, int) override { return font (11.0f * scale, true, 0.08f); }
+    juce::Font getTextButtonFont (juce::TextButton&, int) override { return font (11.5f * scale, true, 0.1f); }
 
     juce::Rectangle<int> getTooltipBounds (const juce::String& tip, juce::Point<int> pos, juce::Rectangle<int> parent) override
     {

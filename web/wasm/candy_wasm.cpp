@@ -1,6 +1,8 @@
 // Epsilon Candy - C API around the plugin's own engine (Source/CandyEngine.h) for the browser lab.
 // Built to WebAssembly with clang + the WASI sysroot (see web/build-wasm.sh); runs inside an AudioWorklet.
 #include "CandyEngine.h"
+#include "Presets.h"
+#include <cstdio>
 #include <new>
 
 #define EXPORT(name) extern "C" __attribute__ ((export_name (#name)))
@@ -30,7 +32,7 @@ EXPORT (candy_reset) void candy_reset (Instance* x) { x->engine.reset(); }
 EXPORT (candy_fire) void candy_fire (Instance* x) { x->engine.fireNow(); }
 
 // id: 0 density 1 everyBars 2 lengthBeats 3 mix 4 tail 5 duck 6 outGain(dB) 7 freeBpm
-//     8 smart 9 lock 10 variation 20..27 move enabled
+//     8 smart 9 lock 10 variation 11 sprinkles 12 combo 20..35 move enabled
 EXPORT (candy_set) void candy_set (Instance* x, int id, double v)
 {
     auto& p = x->params;
@@ -47,6 +49,8 @@ EXPORT (candy_set) void candy_set (Instance* x, int id, double v)
         case 8: p.smart = v > 0.5; break;
         case 9: p.lock = v > 0.5; break;
         case 10: p.variation = (int) v; break;
+        case 11: p.sprinkles = (float) v; break;
+        case 12: p.combo = (float) v; break;
         default:
             if (id >= 20 && id < 20 + candy::NumFx) p.enabled[id - 20] = v > 0.5;
             break;
@@ -63,7 +67,7 @@ EXPORT (candy_process) void candy_process (Instance* x, int n, int playing, doub
     x->engine.process (x->L, x->R, n < 4096 ? n : 4096, x->params, x->transport);
 }
 
-// [cyclePos, windowStart, activeFx, progress, lastFx, reason, fired, busy, sparse, bright, onsets]
+// [cyclePos, windowStart, activeFx, progress, lastFx, reason, fired, busy, sparse, bright, onsets, queued, sprinkle, sprinkleCount]
 EXPORT (candy_status) float* candy_status (Instance* x)
 {
     auto& s = x->engine.status;
@@ -72,5 +76,32 @@ EXPORT (candy_status) float* candy_status (Instance* x)
     o[3] = s.activeProgress.load(); o[4] = (float) s.lastFx.load(); o[5] = (float) s.reason.load();
     o[6] = (float) s.firedCount.load(); o[7] = s.busy.load(); o[8] = s.sparse.load(); o[9] = s.bright.load();
     o[10] = (float) s.onsetCount.load();
+    o[11] = (float) s.queuedFx.load(); o[12] = (float) s.sprinkle.load(); o[13] = (float) s.sprinkleCount.load();
     return o;
+}
+
+// Factory presets, moves and families as JSON (one source of truth: Source/Presets.h, CandyEngine.h).
+EXPORT (candy_info_json) const char* candy_info_json()
+{
+    static char buf[8192];
+    int n = 0, pc = 0;
+    const auto* table = candy::presets (pc);
+    n += std::snprintf (buf + n, sizeof (buf) - (size_t) n, "{\"moves\":[");
+    for (int f = 0; f < candy::NumFx; ++f)
+        n += std::snprintf (buf + n, sizeof (buf) - (size_t) n, "%s{\"name\":\"%s\",\"family\":%d}", f ? "," : "", candy::fxName (f), candy::fxFamily (f));
+    n += std::snprintf (buf + n, sizeof (buf) - (size_t) n, "],\"wheel\":[");
+    for (int i = 0; i < candy::NumFx; ++i)
+        n += std::snprintf (buf + n, sizeof (buf) - (size_t) n, "%s%d", i ? "," : "", candy::wheelOrder()[i]);
+    n += std::snprintf (buf + n, sizeof (buf) - (size_t) n, "],\"presets\":[");
+    for (int i = 0; i < pc; ++i)
+    {
+        const auto& p = table[i];
+        n += std::snprintf (buf + n, sizeof (buf) - (size_t) n,
+            "%s{\"name\":\"%s\",\"blurb\":\"%s\",\"density\":%g,\"mix\":%g,\"tail\":%g,\"duck\":%g,\"sprinkles\":%g,\"combo\":%g,"
+            "\"every\":%d,\"length\":%g,\"smart\":%s,\"variation\":%d,\"moves\":%u}",
+            i ? "," : "", p.name, p.blurb, (double) p.density, (double) p.mix, (double) p.tail, (double) p.duck, (double) p.sprinkles,
+            (double) p.combo, p.everyBars, p.lengthBeats, p.smart ? "true" : "false", p.variation, p.moves);
+    }
+    std::snprintf (buf + n, sizeof (buf) - (size_t) n, "]}");
+    return buf;
 }

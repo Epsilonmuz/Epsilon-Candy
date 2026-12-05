@@ -41,6 +41,13 @@ try {
   await sleep(1500);
   check(await js(`document.title`) === 'Epsilon Candy Lab', 'lab page loads');
 
+  // presets come from the engine itself
+  const pre = await js(`(() => { const sel = document.getElementById('preset'); return { n: sel.options.length, first: sel.options[0]?.text }; })()`);
+  check(pre.n >= 8 && pre.first === 'Candy Shop', `factory presets loaded from the wasm (${pre.n})`);
+  await js(`(() => { const sel = document.getElementById('preset'); sel.value = '2'; sel.onchange(); })()`);
+  check(await js(`document.getElementById('every').value`) === '1', 'Drill Glitch preset applies (every bar)');
+  await js(`(() => { const sel = document.getElementById('preset'); sel.value = '0'; sel.onchange(); })()`);
+
   // every bar, always: lots of moves quickly
   await js(`(() => { const d = document.getElementById('density'); d.value = 100; d.oninput();
                      const e = document.getElementById('every'); e.value = '1'; e.onchange(); })()`);
@@ -50,12 +57,13 @@ try {
   console.log('  status', JSON.stringify(st));
   check(st && st.state === 'running', 'AudioContext running');
   check(st && st.status && st.status[6] >= 3, `engine fired moves in the browser (${st?.status?.[6]})`);
-  check(st && st.log >= 3, `move log filled (${st?.log})`);
+  check(st && st.log >= 3, `candy log filled (${st?.log})`);
+  check(st && st.status && st.status[13] >= 1, `sprinkles landed on hits (${st?.status?.[13]})`);
   const level = await js(`(() => { const a = window.__candyLab.analyser, d = new Float32Array(a.fftSize); a.getFloatTimeDomainData(d);
                            let p = 0, bad = 0; for (const v of d) { if (!Number.isFinite(v)) bad++; p = Math.max(p, Math.abs(v)); } return { p, bad }; })()`);
   check(level.bad === 0 && level.p > 0.01 && level.p <= 1.0, `output audible and finite (peak ${level.p.toFixed(3)})`);
 
-  await js(`document.getElementById('fire').click()`);
+  await js(`window.__candyFire()`);
   await sleep(300);
   const shotData = await cmd('Page.captureScreenshot', { format: 'png' });
   writeFileSync(shot, Buffer.from(shotData.result.data, 'base64'));

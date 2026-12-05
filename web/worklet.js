@@ -1,6 +1,6 @@
 // Epsilon Candy lab - AudioWorklet that runs the plugin's own C++ engine (candy.wasm).
 // Transport (play position in beats) is kept here, sample-accurately, like a DAW host would.
-const PARAM = { density: 0, every: 1, length: 2, mix: 3, tail: 4, duck: 5, output: 6, bpm: 7, smart: 8, lock: 9, variation: 10 };
+const PARAM = { density: 0, every: 1, length: 2, mix: 3, tail: 4, duck: 5, output: 6, bpm: 7, smart: 8, lock: 9, variation: 10, sprinkles: 11, combo: 12 };
 
 class EpsilonCandyProcessor extends AudioWorkletProcessor {
   constructor(options) {
@@ -58,7 +58,7 @@ class EpsilonCandyProcessor extends AudioWorkletProcessor {
     if (this.sinceStatus >= this.statusEvery) {
       this.sinceStatus = 0;
       this.ex.candy_status(this.h);   // refreshes the status block
-      this.port.postMessage({ s: Array.from(this.S.subarray(0, 11)), ppq: this.ppq });
+      this.port.postMessage({ s: Array.from(this.S.subarray(0, 14)), ppq: this.ppq });
     }
     return true;
   }

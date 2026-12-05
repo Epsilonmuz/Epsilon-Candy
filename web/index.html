@@ -4,111 +4,118 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Epsilon Candy Lab</title>
+<meta name="description" content="Epsilon Candy: 16 ear-candy moves on every turnaround. Try the plugin's own engine in your browser.">
 <style>
   @font-face { font-family: "Epsilon Dial"; src: url("fonts/EpsilonDial-Regular.ttf") format("truetype"); font-weight: 400; }
   @font-face { font-family: "Epsilon Dial"; src: url("fonts/EpsilonDial-Bold.ttf") format("truetype"); font-weight: 700; }
-  :root { --bg:#16171a; --surface:#1f2125; --raised:#292c31; --line:#3b3f46; --ink:#f2f3f5; --muted:#a2a7af; --faint:#6b7077;
-          --live:#e4d3a3; --candy:#e58fae; --r:10px; }
+  :root { --bg:#110c16; --surface:#1a1321; --raised:#261c2f; --line:#3a2d45; --ink:#f8f1f9; --muted:#b6a8bf; --faint:#776a80;
+          --pink:#ff5fa2; --sky:#4fd2ff; --lilac:#a98bff; --butter:#ffbe5c; --accent:#ff6fae; --r:14px; }
   * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--ink); font:14px/1.4 "Epsilon Dial", system-ui, sans-serif; }
-  header { display:flex; align-items:flex-end; gap:22px; padding:22px 28px 10px; }
-  .word { font-weight:700; font-size:22px; letter-spacing:.28em; position:relative; padding-bottom:10px; }
+  body { margin:0; color:var(--ink); font:14px/1.45 "Epsilon Dial", system-ui, sans-serif;
+         background: radial-gradient(900px 700px at 28% 45%, #3a1d44 0%, var(--bg) 62%) fixed, var(--bg); }
+  header { display:flex; align-items:flex-end; gap:24px; padding:24px 30px 6px; max-width:1240px; }
+  .word { font-weight:700; font-size:20px; letter-spacing:.28em; position:relative; padding-bottom:12px; }
   .word svg { position:absolute; left:0; bottom:0; }
-  .product { font-size:22px; letter-spacing:.18em; color:var(--muted); padding-bottom:10px; }
-  .tag { margin-left:auto; font-size:11px; letter-spacing:.18em; color:var(--faint); padding-bottom:12px; text-align:right; }
-  main { display:grid; grid-template-columns: 340px 1fr; gap:14px; padding:6px 20px 20px; max-width:1180px; }
-  .card { background:var(--surface); border:1px solid var(--line); border-radius:var(--r); padding:16px 18px; }
-  .label { font-size:11px; font-weight:700; letter-spacing:.16em; color:var(--muted); text-transform:uppercase; }
-  #ring { width:100%; aspect-ratio:1; display:block; }
+  .candy { font-size:36px; font-weight:700; letter-spacing:.14em; padding-bottom:4px;
+           background: linear-gradient(90deg, var(--pink), var(--lilac) 36%, var(--sky) 68%, var(--butter)); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .tag { margin-left:auto; font-size:11px; letter-spacing:.18em; color:var(--muted); padding-bottom:10px; text-align:right; }
+  .tag small { color:var(--faint); display:block; }
+  main { display:grid; grid-template-columns: minmax(360px, 600px) 1fr; gap:18px; padding:8px 24px 24px; max-width:1240px; }
+  .card { background:rgba(26,19,33,.92); border:1px solid var(--line); border-radius:var(--r); padding:16px 18px; }
+  .label { font-size:10.5px; font-weight:700; letter-spacing:.18em; color:var(--muted); text-transform:uppercase; }
+  #wheel { width:100%; aspect-ratio: 600 / 560; display:block; cursor:pointer; }
   .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
-  button, select, input[type=number] { font:inherit; color:var(--ink); background:linear-gradient(#30333a,#24272c); border:1px solid var(--line);
-          border-radius:7px; padding:9px 14px; letter-spacing:.08em; font-size:12px; font-weight:700; cursor:pointer; }
-  button:hover { border-color:#565b64; }
-  button.toggle { color:var(--muted); position:relative; }
-  button.toggle.on { color:var(--ink); border-color:#7d735a; box-shadow: inset 0 -3px 0 var(--live); }
-  button.primary { border-color:var(--live); color:var(--live); }
-  button.firing { background:rgba(228,211,163,.15); border-color:var(--live); color:var(--live); }
-  #fire { font-size:14px; padding:12px 28px; }
-  .moves { display:grid; grid-template-columns:repeat(4,1fr); gap:10px; margin:12px 0 4px; }
-  .moves button { padding:16px 6px; position:relative; overflow:hidden; }
-  .moves button .bar { position:absolute; left:8px; top:5px; height:3px; background:var(--live); width:0; border-radius:2px; }
-  .knobs { display:grid; grid-template-columns:repeat(4,1fr); gap:14px 18px; margin-top:14px; }
-  .knob label { display:flex; justify-content:space-between; font-size:11px; letter-spacing:.14em; color:var(--muted); font-weight:700; }
+  button, select, input[type=number] { font:inherit; color:var(--ink); background:linear-gradient(#30263a,#231a2b); border:1px solid var(--line);
+          border-radius:8px; padding:9px 14px; letter-spacing:.08em; font-size:12px; font-weight:700; cursor:pointer; }
+  button:hover, select:hover { border-color:#5b4868; }
+  button.toggle { color:var(--muted); }
+  button.toggle.on { color:var(--ink); border-color:#7a4b67; box-shadow: inset 0 -3px 0 var(--accent); }
+  button.primary { border-color:var(--accent); color:#fff; background:linear-gradient(#ff8cc0,#c22a73); }
+  #preset { flex:1; font-size:15px; padding:10px 14px; }
+  #blurb { color:var(--muted); font-size:12.5px; margin:8px 2px 0; min-height:18px; }
+  .heroes { display:grid; grid-template-columns:1fr 1fr; gap:18px; margin-top:16px; }
+  .knobs { display:grid; grid-template-columns:repeat(4,1fr); gap:14px 16px; margin-top:16px; }
+  .knob label { display:flex; justify-content:space-between; font-size:10.5px; letter-spacing:.14em; color:var(--muted); font-weight:700; }
   .knob output { color:var(--ink); letter-spacing:0; }
-  input[type=range] { width:100%; accent-color: var(--live); }
-  .meters { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; margin-top:12px; }
+  .hero label { font-size:12px; } .hero output { font-size:16px; }
+  input[type=range] { width:100%; accent-color: var(--accent); }
+  .hero.spr input[type=range] { accent-color: var(--butter); }
+  hr { border:0; border-top:1px solid var(--line); margin:16px 0; }
+  .meters { display:grid; grid-template-columns:repeat(3,1fr); gap:10px; }
   .meter i { display:block; height:6px; border-radius:3px; background:var(--raised); overflow:hidden; margin-top:4px; }
-  .meter b { display:block; height:100%; width:2%; background:var(--candy); transition:width .12s; }
-  #log { height:150px; overflow:auto; font-size:12px; color:var(--muted); margin-top:8px; font-variant-numeric:tabular-nums; }
-  #log div b { color:var(--live); font-weight:700; } #log div span { color:var(--candy); }
-  #scope { width:100%; height:110px; display:block; margin-top:8px; background:#121316; border-radius:8px; }
+  .meter b { display:block; height:100%; width:2%; transition:width .12s; }
+  #log { height:132px; overflow:auto; font-size:12px; color:var(--muted); margin-top:8px; font-variant-numeric:tabular-nums; }
+  #log b { font-weight:700; } #log span { color:var(--faint); }
+  #scope { width:100%; height:96px; display:block; margin-top:10px; background:#0d0911; border-radius:10px; }
   .hint { color:var(--faint); font-size:12px; }
-  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-top:14px; }
-  footer { color:var(--faint); font-size:11px; letter-spacing:.12em; padding:0 28px 22px; }
-  @media (max-width: 860px) { main { grid-template-columns: 1fr; } .knobs { grid-template-columns:repeat(2,1fr); } .moves { grid-template-columns:repeat(2,1fr); } .grid2 { grid-template-columns:1fr; } }
+  .legend { display:flex; gap:16px; flex-wrap:wrap; margin-top:6px; justify-content:center; }
+  .legend span { font-size:11px; letter-spacing:.14em; font-weight:700; }
+  footer { color:var(--faint); font-size:11px; letter-spacing:.12em; padding:0 30px 24px; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } .knobs { grid-template-columns:repeat(2,1fr); } }
 </style>
 </head>
 <body>
 <header>
-  <div class="word">EPSILON<svg width="118" height="8" viewBox="0 0 118 8"><path id="wave" fill="none" stroke="#e58fae" stroke-width="1.4"/></svg></div>
-  <div class="product">CANDY</div>
-  <div class="tag">EAR CANDY ON EVERY TURNAROUND<br>BROWSER LAB · SAME C++ ENGINE AS THE PLUGIN (WEBASSEMBLY)</div>
+  <div class="word">EPSILON<svg width="114" height="8" viewBox="0 0 114 8"><path id="wave" fill="none" stroke="#ff6fae" stroke-width="1.4"/></svg></div>
+  <div class="candy">CANDY</div>
+  <div class="tag">EAR CANDY ON EVERY TURNAROUND<small>16 MOVES · SPRINKLES · SMART · THE PLUGIN'S OWN ENGINE IN YOUR BROWSER</small></div>
 </header>
 <main>
-  <section class="card">
-    <canvas id="ring" width="600" height="600"></canvas>
-    <div class="row" style="justify-content:center;margin-top:6px"><button id="fire" class="primary" title="Fire a random move now">FIRE</button></div>
-    <div class="row" style="margin-top:14px">
-      <button id="smart" class="toggle on" style="flex:1" title="Listen to the bar and pick moves that fit">SMART</button>
-      <button id="lock" class="toggle on" style="flex:1" title="Same VARIATION = same moves every playback and render">LOCK</button>
-    </div>
-    <div class="meters">
-      <div class="meter"><span class="label">Busy</span><i><b id="m0"></b></i></div>
-      <div class="meter"><span class="label">Space</span><i><b id="m1"></b></i></div>
-      <div class="meter"><span class="label">Bright</span><i><b id="m2"></b></i></div>
-    </div>
-    <div style="margin-top:16px" class="label">Move log</div>
-    <div id="log"></div>
-  </section>
-
   <section>
     <div class="card">
+      <canvas id="wheel" width="1200" height="1120"></canvas>
+      <div class="legend">
+        <span style="color:var(--pink)">RHYTHM</span><span style="color:var(--sky)">SPACE</span>
+        <span style="color:var(--lilac)">PITCH + SPEED</span><span style="color:var(--butter)">TONE</span>
+      </div>
+      <p class="hint" style="text-align:center;margin:6px 0 0">Click a slice to switch a move on or off. Click the middle to FIRE.</p>
+    </div>
+    <div class="card" style="margin-top:18px">
       <div class="row">
-        <span class="label">Source</span>
-        <select id="source">
-          <option value="beat">Demo beat (drums, chords, bass)</option>
-          <option value="drums">Demo drums</option>
-          <option value="pad">Demo pad</option>
-          <option value="file">Your audio file…</option>
-          <option value="mic">Microphone / line in</option>
+        <select id="source" title="What to play through Candy">
+          <option value="beat">Demo beat</option><option value="drums">Demo drums</option><option value="pad">Demo pad</option>
+          <option value="file">Your audio file…</option><option value="mic">Microphone / line in</option>
         </select>
-        <span class="label">BPM</span><input id="bpmIn" type="number" min="60" max="200" step="0.5" value="140" style="width:84px">
+        <span class="label">BPM</span><input id="bpmIn" type="number" min="60" max="200" step="0.5" value="140" style="width:80px">
         <button id="play" class="primary">PLAY</button>
         <button id="bypass" class="toggle" title="A/B: hear the dry audio">BYPASS</button>
         <button id="render" title="Render 8 bars through the engine and download a WAV">RENDER 8 BARS</button>
         <input id="file" type="file" accept="audio/*" hidden>
       </div>
       <div class="hint" id="status" style="margin-top:8px">Press PLAY. Drop an audio file anywhere on the page to use your own loop (set its BPM).</div>
-      <canvas id="scope" width="1200" height="220"></canvas>
+      <canvas id="scope" width="1200" height="190"></canvas>
     </div>
+  </section>
 
-    <div class="card" style="margin-top:14px">
-      <span class="label">Moves</span>
-      <div class="moves" id="moves"></div>
-      <div class="row" style="margin-top:12px">
-        <span class="label">Every</span>
-        <select id="every"><option value="1">1 bar</option><option value="2" selected>2 bars</option><option value="4">4 bars</option><option value="8">8 bars</option></select>
-        <span class="label" style="margin-left:12px">Length</span>
-        <select id="length"><option value="0.25">1/4 beat</option><option value="0.5">1/2 beat</option><option value="1" selected>1 beat</option><option value="2">2 beats</option></select>
+  <section>
+    <div class="card">
+      <span class="label">Preset</span>
+      <div class="row" style="margin-top:8px">
+        <button id="prev" title="Previous preset">&lt;</button>
+        <select id="preset"></select>
+        <button id="next" title="Next preset">&gt;</button>
+      </div>
+      <div id="blurb"></div>
+      <div class="heroes">
+        <div class="knob hero"><label>DENSITY<output id="densityOut"></output></label><input id="density" type="range" min="0" max="100" step="1"></div>
+        <div class="knob hero spr"><label>SPRINKLES<output id="sprinklesOut"></output></label><input id="sprinkles" type="range" min="0" max="100" step="1"></div>
       </div>
       <div class="knobs" id="knobs"></div>
-    </div>
-
-    <div class="grid2">
-      <div class="card"><div class="label">What's inside</div>
-        <p class="hint" style="margin:8px 0 0">Onset-aligned ratchet stutter · Hermite-interpolated tape brake with wow · modulated fractional-delay ping-pong with a saturating, band-limited loop · resonant zero-delay-feedback filter sweep · sample-rate / bit-depth collapse · STFT spectral freeze (phase-vocoder resynthesis) · granular pitch riser · 8-line FDN reverb · sidechain ducking · zero latency, bit-exact dry path.</p></div>
-      <div class="card"><div class="label">Smart + Lock</div>
-        <p class="hint" style="margin:8px 0 0">SMART measures each bar (hits per beat, level contour, brightness) and weights the moves: busy bars get stutters and sweeps, space coming gets throws and reverses, sustained parts get freezes, risers and tape stops. LOCK makes every choice depend only on VARIATION and the bar number, so a render always matches playback.</p></div>
+      <hr>
+      <div class="row">
+        <select id="every"><option value="1">Every bar</option><option value="2" selected>Every 2 bars</option><option value="4">Every 4 bars</option><option value="8">Every 8 bars</option></select>
+        <select id="length"><option value="0.25">1/4 beat</option><option value="0.5">1/2 beat</option><option value="1" selected>1 beat</option><option value="2">2 beats</option></select>
+        <button id="smart" class="toggle on" title="Listen to the bar and pick moves that fit">SMART</button>
+        <button id="lock" class="toggle on" title="Same VARIATION = same moves every playback and render">LOCK</button>
+      </div>
+      <hr>
+      <div class="meters">
+        <div class="meter"><span class="label">Busy</span><i><b id="m0" style="background:var(--pink)"></b></i></div>
+        <div class="meter"><span class="label">Space</span><i><b id="m1" style="background:var(--sky)"></b></i></div>
+        <div class="meter"><span class="label">Bright</span><i><b id="m2" style="background:var(--butter)"></b></i></div>
+      </div>
+      <div class="label" style="margin-top:16px">Candy log</div>
+      <div id="log"></div>
     </div>
   </section>
 </main>

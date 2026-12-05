@@ -33,7 +33,8 @@ int main (int argc, char** argv)
 
     // parameter IDs are permanent (saved sessions)
     for (auto* id : { "density", "every", "length", "mix", "tail", "output", "bpm", "duck", "smart", "lock", "variation",
-                      "stutter", "reverse", "tapestop", "throw", "sweep", "crush", "freeze", "rise" })
+                      "stutter", "reverse", "tapestop", "throw", "sweep", "crush", "freeze", "rise",
+                      "sprinkles", "combo", "roll", "gate", "pan", "jet", "rewind", "drop", "underwater", "radio" })
         CHECK (proc->apvts.getParameter (id) != nullptr, "missing parameter %s", id);
 
     // layouts
@@ -88,6 +89,21 @@ int main (int argc, char** argv)
         proc->releaseResources();
     }
 
+    // factory presets: every one applies, Drill Glitch sets 1 bar / 1/2 beat and only its moves
+    CHECK (proc->getNumPrograms() >= 8, "expected the factory presets, got %d", proc->getNumPrograms());
+    for (int i = 0; i < proc->getNumPrograms(); ++i)
+    {
+        proc->setCurrentProgram (i);
+        CHECK (proc->getCurrentProgram() == i && proc->getProgramName (i).isNotEmpty(), "preset %d did not apply", i);
+    }
+    proc->setCurrentProgram (2);
+    CHECK (proc->getProgramName (2) == "Drill Glitch", "preset 2 is %s", proc->getProgramName (2).toRawUTF8());
+    CHECK ((int) proc->apvts.getRawParameterValue ("every")->load() == 0, "Drill Glitch should be every bar");
+    CHECK ((int) proc->apvts.getRawParameterValue ("length")->load() == 1, "Drill Glitch should be 1/2 beat");
+    CHECK (proc->apvts.getRawParameterValue ("gate")->load() > 0.5f && proc->apvts.getRawParameterValue ("freeze")->load() < 0.5f,
+           "Drill Glitch move set wrong");
+    proc->setCurrentProgram (0);
+
     // state round trip
     proc->apvts.getParameter ("variation")->setValueNotifyingHost (0.5f);
     proc->apvts.getParameter ("freeze")->setValueNotifyingHost (0.0f);
@@ -100,6 +116,7 @@ int main (int argc, char** argv)
     CHECK (proc->apvts.getParameter ("freeze")->getValue() < 0.5f, "freeze toggle not restored");
 
     // editor: open, run its timer while a move is firing, snapshot, benchmark redraw
+    proc->setCurrentProgram (0);
     proc->prepareToPlay (48000.0, 512);
     proc->engine.fireNow();
     juce::AudioBuffer<float> b (2, 512);

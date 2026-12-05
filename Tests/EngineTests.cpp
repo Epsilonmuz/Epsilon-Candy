@@ -76,7 +76,7 @@ RunResult run (double sr, candy::Params p, bool drums, double seconds, std::vect
 
 candy::Params only (int fx)
 {
-    candy::Params p; p.density = 1.0f; p.everyBars = 1; p.smart = false;
+    candy::Params p; p.density = 1.0f; p.everyBars = 1; p.smart = false; p.sprinkles = 0.0f; p.combo = 0.0f;
     for (int f = 0; f < candy::NumFx; ++f) p.enabled[f] = f == fx;
     return p;
 }
@@ -88,7 +88,7 @@ int main()
 
     // 1. null: no moves -> dry path bit-exact (zero latency, no colouring)
     {
-        candy::Params p; p.density = 0.0f;
+        candy::Params p; p.density = 0.0f; p.sprinkles = 0.0f;
         for (int f = 0; f < candy::NumFx; ++f) p.enabled[f] = true;
         const auto r = run (48000.0, p, true, 6.0);
         std::printf ("null test: fired %d, diff rms %.3g\n", r.fired, r.diffRms);
@@ -113,7 +113,7 @@ int main()
 
     // 3. LOCK: same variation -> identical render; different variation -> different moves
     {
-        candy::Params p; p.density = 0.7f; p.everyBars = 1; p.lock = true; p.variation = 7;
+        candy::Params p; p.density = 0.7f; p.everyBars = 1; p.lock = true; p.variation = 7; p.sprinkles = 0.6f; p.combo = 0.6f;
         std::vector<float> a, b, c;
         run (48000.0, p, true, 12.0, &a);
         run (48000.0, p, true, 12.0, &b);
@@ -126,17 +126,18 @@ int main()
 
     // 4. SMART: busy drums lean to rhythmic moves, a sustained pad leans to tonal moves
     {
-        candy::Params p; p.density = 1.0f; p.everyBars = 1; p.smart = true; p.lock = true;
+        candy::Params p; p.density = 1.0f; p.everyBars = 1; p.smart = true; p.lock = true; p.combo = 0.0f; p.sprinkles = 0.0f;
         int rhythmic = 0, tonal = 0, rhythmicPad = 0, tonalPad = 0;
         for (int v = 1; v <= 6; ++v)
         {
             p.variation = v;
             const auto d = run (48000.0, p, true, 14.0);
             const auto s = run (48000.0, p, false, 14.0);
-            rhythmic += d.counts[candy::Stutter] + d.counts[candy::Crush] + d.counts[candy::Sweep];
-            tonal += d.counts[candy::TapeStop] + d.counts[candy::Freeze] + d.counts[candy::Rise];
-            rhythmicPad += s.counts[candy::Stutter] + s.counts[candy::Crush] + s.counts[candy::Sweep];
-            tonalPad += s.counts[candy::TapeStop] + s.counts[candy::Freeze] + s.counts[candy::Rise];
+            for (int f = 0; f < candy::NumFx; ++f)
+            {
+                if (candy::fxFamily (f) == candy::FamRhythm) { rhythmic += d.counts[f]; rhythmicPad += s.counts[f]; }
+                if (candy::fxFamily (f) == candy::FamPitch) { tonal += d.counts[f]; tonalPad += s.counts[f]; }
+            }
         }
         std::printf ("smart: drums rhythmic %d / tonal %d, pad rhythmic %d / tonal %d\n", rhythmic, tonal, rhythmicPad, tonalPad);
         CHECK (rhythmic > tonal, "SMART did not favour rhythmic moves on drums");
@@ -149,7 +150,7 @@ int main()
         CHECK (r.finite && r.fired >= 2, "mono run failed (fired %d)", r.fired);
 
         candy::Engine e; e.prepare (48000.0, 256);
-        candy::Params p; p.density = 1.0f; p.everyBars = 1;
+        candy::Params p; p.density = 1.0f; p.everyBars = 1; p.combo = 0.0f;
         candy::Transport t; t.hasPosition = true; t.bpm = 120.0;
         std::vector<float> L (256, 0.0f), R (256, 0.0f);
         for (int b = 0; b < 48000 * 4 / 256; ++b) { e.process (L.data(), R.data(), 256, p, t); t.ppq += 256.0 * 120.0 / (60.0 * 48000.0); }
@@ -166,6 +167,29 @@ int main()
             fired = e2.status.firedCount.load();
         }
         CHECK (fired == 2, "loop re-arm: expected 2 moves, got %d", fired);
+    }
+
+    // 5b. SPRINKLES fire on hits inside the bar, COMBO chains two moves
+    {
+        candy::Engine e; e.prepare (48000.0, 512);
+        candy::Params p; p.density = 1.0f; p.everyBars = 1; p.sprinkles = 1.0f; p.combo = 1.0f;
+        candy::Transport t; t.hasPosition = true; t.bpm = 120.0;
+        Source src { 48000.0, true };
+        std::vector<float> L (512), R (512);
+        int queuedSeen = 0, distinct = 0, lastFx = -1;
+        for (int b = 0; b < 48000 * 16 / 512; ++b)
+        {
+            src.fill (L.data(), R.data(), 512, 120.0);
+            e.process (L.data(), R.data(), 512, p, t); t.ppq += 512.0 * 120.0 / (60.0 * 48000.0);
+            if (e.status.queuedFx.load() >= 0) ++queuedSeen;
+            const int a = e.status.activeFx.load();
+            if (a >= 0 && a != lastFx) ++distinct;
+            lastFx = a;
+        }
+        const int spr = e.status.sprinkleCount.load(), fired = e.status.firedCount.load();
+        std::printf ("sprinkles: %d micro moves, combo: %d turnarounds, %d move starts\n", spr, fired, distinct);
+        CHECK (spr >= 6, "sprinkles fired only %d times in 16 s of drums", spr);
+        CHECK (queuedSeen > 0 && distinct > fired, "combo never chained a second move");
     }
 
     // 6. FREEZE pad level: within 0.25x..3x of the source level
