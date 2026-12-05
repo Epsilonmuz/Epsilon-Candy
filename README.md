@@ -6,10 +6,10 @@
 
 | | |
 |---|---|
-| **Try it in your browser** | **https://epsilonmuz.github.io/epsilon-candy/** (same C++ engine as the plugin, compiled to WebAssembly) |
-| **Mac installer** | [Epsilon-Candy-macOS-Installer.pkg](https://github.com/Epsilonmuz/epsilon-candy/releases/latest/download/Epsilon-Candy-macOS-Installer.pkg): VST3 + AU + app, put in the right folders |
-| **Windows** | [Epsilon-Candy-Windows.zip](https://github.com/Epsilonmuz/epsilon-candy/releases/latest/download/Epsilon-Candy-Windows.zip): double-click `Install Epsilon Candy.bat` |
-| **Projucer project** | [Epsilon-Candy-Projucer.zip](https://github.com/Epsilonmuz/epsilon-candy/releases/latest/download/Epsilon-Candy-Projucer.zip): unzip, double-click `EpsilonCandy.jucer` (JUCE 9.0.5 inside) |
+| **Try it in your browser** | **https://epsilonmuz.github.io/Epsilon-Candy/** (same C++ engine as the plugin, compiled to WebAssembly) |
+| **Mac installer** | [Epsilon-Candy-macOS-Installer.pkg](https://github.com/Epsilonmuz/Epsilon-Candy/releases/latest/download/Epsilon-Candy-macOS-Installer.pkg): VST3 + AU + app, put in the right folders |
+| **Windows** | [Epsilon-Candy-Windows.zip](https://github.com/Epsilonmuz/Epsilon-Candy/releases/latest/download/Epsilon-Candy-Windows.zip): double-click `Install Epsilon Candy.bat` |
+| **Projucer project** | [Epsilon-Candy-Projucer.zip](https://github.com/Epsilonmuz/Epsilon-Candy/releases/latest/download/Epsilon-Candy-Projucer.zip): unzip, double-click `EpsilonCandy.jucer` (JUCE 9.0.5 inside) |
 
 ## The Candy Wheel: 16 moves in 4 families
 
