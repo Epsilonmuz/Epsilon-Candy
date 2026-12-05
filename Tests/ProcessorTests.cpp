@@ -25,6 +25,9 @@ struct FakeHost final : juce::AudioPlayHead
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    // the UI palette must be real colours on every compiler (Apple clang once left them transparent)
+    for (auto c : { candy::ui::col::bg0, candy::ui::col::bg1, candy::ui::col::bg2, candy::ui::col::line, candy::ui::col::text, candy::ui::col::quiet, candy::ui::col::faint, candy::ui::col::accent })
+        CHECK (c.getAlpha() == 255 && (c.getARGB() & 0xffffffu) != 0u, "UI palette colour not initialised (%08x)", (unsigned) c.getARGB());
     std::printf ("Epsilon Candy processor tests\n");
 
     std::unique_ptr<juce::AudioProcessor> base (createPluginFilter());

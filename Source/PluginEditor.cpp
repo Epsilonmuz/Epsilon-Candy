@@ -630,7 +630,7 @@ void CandyEditor::timerCallback()
 void CandyEditor::rebuildBackground()
 {
     const float s = scale;
-    background = juce::Image (juce::Image::RGB, juce::jmax (1, getWidth()), juce::jmax (1, getHeight()), false, juce::SoftwareImageType());
+    background = juce::Image (juce::Image::ARGB, juce::jmax (1, getWidth()), juce::jmax (1, getHeight()), true, juce::SoftwareImageType());
     juce::Graphics g (background);
     g.fillAll (col::bg0);
     const auto wc = wheel.getBounds().toFloat().getCentre();

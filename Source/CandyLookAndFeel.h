@@ -21,14 +21,16 @@ namespace col
         return p;
     }
     inline const epsilon_ui::Palette candy = makePalette();
-    const juce::Colour bg0    = candy.bg;
-    const juce::Colour bg1    = candy.surface;
-    const juce::Colour bg2    = candy.raised;
-    const juce::Colour line   = candy.line;
-    const juce::Colour text   = candy.ink;
-    const juce::Colour quiet  = candy.inkMuted;
-    const juce::Colour faint  = epsilon_ui::faint (candy);
-    const juce::Colour accent = candy.live;
+    // Plain colour values, NOT copies of `candy`: an inline variable can be initialised after these
+    // (Apple clang does this), which left every colour transparent on macOS. Keep in sync with makePalette().
+    const juce::Colour bg0    { 0xff110c16 };
+    const juce::Colour bg1    { 0xff1a1321 };
+    const juce::Colour bg2    { 0xff261c2f };
+    const juce::Colour line   { 0xff3a2d45 };
+    const juce::Colour text   { 0xfff8f1f9 };
+    const juce::Colour quiet  { 0xffb6a8bf };
+    const juce::Colour faint  = juce::Colour (0xffb6a8bf).interpolatedWith (juce::Colour (0xff1a1321), 0.45f);
+    const juce::Colour accent { 0xffff6fae };
 
     // family colours: rhythm, space, pitch/speed, tone
     inline juce::Colour family (int f)
