@@ -1,0 +1,174 @@
+name: build
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  macos:
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch JUCE 9.0.5
+        run: git clone --depth 1 --branch 9.0.5 https://github.com/juce-framework/JUCE.git JUCE
+
+      - name: Configure (Release, universal)
+        run: cmake -S . -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DEPSILON_CANDY_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Engine and processor tests
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: pluginval (strictness 5)
+        run: |
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q pluginval.zip
+          pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --skip-gui-tests --validate-in-process \
+            --validate "build/EpsilonCandy_artefacts/Release/VST3/Epsilon Candy.vst3"
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          cp -R "build/EpsilonCandy_artefacts/Release/VST3/Epsilon Candy.vst3" dist/
+          cp -R "build/EpsilonCandy_artefacts/Release/AU/Epsilon Candy.component" dist/
+          cp -R "build/EpsilonCandy_artefacts/Release/Standalone/Epsilon Candy.app" dist/
+          cat > dist/INSTALL.txt <<'TXT'
+          Epsilon Candy
+
+          Easiest: use Epsilon-Candy-macOS-Installer.pkg from
+            https://github.com/Epsilonmuz/Epsilon-Candy/releases/latest
+          It puts everything in the right folders.
+
+          By hand:
+          1. Copy "Epsilon Candy.vst3" to ~/Library/Audio/Plug-Ins/VST3
+             and "Epsilon Candy.component" to ~/Library/Audio/Plug-Ins/Components
+          2. These builds are not notarised. Remove the download quarantine once in Terminal:
+               xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/"Epsilon Candy.vst3"
+               xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/Components/"Epsilon Candy.component"
+          3. FL Studio: Options > Manage plugins > Find installed plugins, then put Epsilon Candy on a mixer insert.
+          TXT
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Epsilon-Candy-macOS
+          path: dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: editor-snapshot-macos
+          path: build/**/editor-snapshot.png
+          if-no-files-found: ignore
+
+      - name: Installer (puts the VST3, AU and app in the right folders)
+        run: bash .github/scripts/make-mac-installer.sh "Epsilon Candy" "dist"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Epsilon-Candy-macOS-Installer
+          path: installer/*.pkg
+
+      - name: Publish the installer to the "latest" release (main only)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/publish-latest.sh "Epsilon Candy" installer/*.pkg
+
+  windows:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch JUCE 9.0.5
+        run: git clone --depth 1 --branch 9.0.5 https://github.com/juce-framework/JUCE.git JUCE
+      - name: Configure
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DEPSILON_CANDY_BUILD_TESTS=ON
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Engine and processor tests
+        run: ctest --test-dir build -C Release --output-on-failure
+      - name: pluginval (strictness 5)
+        shell: bash
+        run: |
+          curl -sSL -o pluginval.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_Windows.zip
+          unzip -q pluginval.zip
+          ./pluginval.exe --strictness-level 5 --skip-gui-tests --validate-in-process \
+            --validate "build/EpsilonCandy_artefacts/Release/VST3/Epsilon Candy.vst3"
+      - name: Package with a one-click installer
+        shell: bash
+        run: |
+          mkdir -p "dist/Epsilon Candy"
+          cp -R "build/EpsilonCandy_artefacts/Release/VST3/Epsilon Candy.vst3" "dist/Epsilon Candy/"
+          cp "build/EpsilonCandy_artefacts/Release/Standalone/Epsilon Candy.exe" "dist/Epsilon Candy/"
+          cat > "dist/Epsilon Candy/Install Epsilon Candy.bat" <<'BAT'
+          @echo off
+          rem Copies the VST3 to the standard folder every Windows DAW scans. Asks for admin rights.
+          net session >nul 2>&1 || (powershell -Command "Start-Process '%~f0' -Verb RunAs" & exit /b)
+          set "DEST=%CommonProgramFiles%\VST3"
+          if not exist "%DEST%" mkdir "%DEST%"
+          robocopy "%~dp0Epsilon Candy.vst3" "%DEST%\Epsilon Candy.vst3" /E /NFL /NDL /NJH /NJS >nul
+          echo Epsilon Candy installed to %DEST%\Epsilon Candy.vst3
+          echo FL Studio: Options ^> Manage plugins ^> Find installed plugins.
+          pause
+          BAT
+          cd dist && 7z a -tzip ../Epsilon-Candy-Windows.zip "Epsilon Candy" >/dev/null && cd .. && ls -l Epsilon-Candy-Windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Epsilon-Candy-Windows
+          path: Epsilon-Candy-Windows.zip
+      - name: Publish to the "latest" release (main only)
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/publish-latest.sh "Epsilon Candy" Epsilon-Candy-Windows.zip
+
+  engine-perf:
+    # The DSP engine alone on an Intel Mac (like a 2019 MacBook Pro) and on Apple Silicon.
+    strategy:
+      matrix:
+        os: [ macos-15-intel, macos-15 ]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Engine tests at -O3 (prints CPU per move)
+        run: |
+          clang++ -O3 -std=c++17 -ISource Tests/EngineTests.cpp -o engine-tests
+          ./engine-tests | tee engine-perf.txt
+          echo "### Engine CPU on ${{ matrix.os }}" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"; grep -E "Hz|PASSED|FAIL" engine-perf.txt >> "$GITHUB_STEP_SUMMARY"; echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+  projucer-bundle:
+    # The Projucer project with JUCE 9.0.5 inside: unzip, double-click EpsilonCandy.jucer.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Every Xcode configuration must be optimised (Debug too)
+        run: |
+          if grep -q "GCC_OPTIMIZATION_LEVEL = 0" Builds/MacOSX/*.xcodeproj/project.pbxproj; then
+            echo "::error::an Xcode configuration is -O0: Run would stutter the Mac"; exit 1; fi
+          grep -c "GCC_OPTIMIZATION_LEVEL = 3" Builds/MacOSX/*.xcodeproj/project.pbxproj
+      - name: Bundle with JUCE 9.0.5
+        run: |
+          git clone --depth 1 --branch 9.0.5 https://github.com/juce-framework/JUCE.git JUCE
+          rm -rf JUCE/.git
+          mkdir -p out && rsync -a --exclude .git --exclude out ./ out/EpsilonCandy/
+          (cd out && zip -qr -9 ../Epsilon-Candy-Projucer.zip EpsilonCandy) && ls -lh Epsilon-Candy-Projucer.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Epsilon-Candy-Projucer
+          path: Epsilon-Candy-Projucer.zip
+      - name: Publish to the "latest" release (main only)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/scripts/publish-latest.sh "Epsilon Candy" Epsilon-Candy-Projucer.zip

@@ -1,0 +1,84 @@
+// Headless Chrome test of the Candy lab over the DevTools protocol (Node 22+, no npm packages).
+// Usage: CHROME=/path/to/chrome node lab-browser-test.mjs http://localhost:8080/ [screenshot.png]
+import { spawn } from 'node:child_process';
+import { mkdtempSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const url = process.argv[2] || 'http://localhost:8080/';
+const shot = process.argv[3] || 'lab-test.png';
+const chrome = process.env.CHROME || 'google-chrome';
+const port = 9300 + Math.floor(Math.random() * 500);
+const proc = spawn(chrome, ['--headless=new', `--remote-debugging-port=${port}`, '--no-sandbox', '--no-first-run',
+  '--autoplay-policy=no-user-gesture-required', '--use-fake-ui-for-media-stream', '--window-size=1280,1000',
+  `--user-data-dir=${mkdtempSync(join(tmpdir(), 'candy-'))}`, 'about:blank'], { stdio: 'ignore' });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+let failures = 0;
+const check = (ok, msg) => { console.log((ok ? '  ok   ' : '  FAIL ') + msg); if (!ok) failures++; };
+
+let pages;
+for (let i = 0; i < 50; i++) { try { pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json(); break; } catch { await sleep(200); } }
+const page = pages.find((p) => p.type === 'page');
+const ws = new WebSocket(page.webSocketDebuggerUrl);
+await new Promise((r) => (ws.onopen = r));
+let id = 0; const waiting = new Map(); const errors = [];
+ws.onmessage = (e) => {
+  const m = JSON.parse(e.data);
+  if (m.id && waiting.has(m.id)) { waiting.get(m.id)(m); waiting.delete(m.id); }
+  if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text);
+  if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') errors.push(m.params.args.map((a) => a.value ?? a.description).join(' '));
+};
+const cmd = (method, params = {}) => new Promise((r) => { const i = ++id; waiting.set(i, r); ws.send(JSON.stringify({ id: i, method, params })); });
+const js = async (expr) => {
+  const r = await cmd('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
+  if (r.result?.exceptionDetails) throw new Error(r.result.exceptionDetails.exception?.description || 'eval failed');
+  return r.result?.result?.value;
+};
+
+try {
+  await cmd('Runtime.enable'); await cmd('Page.enable');
+  await cmd('Page.navigate', { url });
+  await sleep(1500);
+  check(await js(`document.title`) === 'Epsilon Candy Lab', 'lab page loads');
+
+  // every bar, always: lots of moves quickly
+  await js(`(() => { const d = document.getElementById('density'); d.value = 100; d.oninput();
+                     const e = document.getElementById('every'); e.value = '1'; e.onchange(); })()`);
+  await js(`document.getElementById('play').click()`);
+  await sleep(9000);
+  const st = await js(`(() => { const s = window.__candyLab; return { status: s.status, sr: s.ctx.sampleRate, state: s.ctx.state, log: document.getElementById('log').childElementCount }; })()`);
+  console.log('  status', JSON.stringify(st));
+  check(st && st.state === 'running', 'AudioContext running');
+  check(st && st.status && st.status[6] >= 3, `engine fired moves in the browser (${st?.status?.[6]})`);
+  check(st && st.log >= 3, `move log filled (${st?.log})`);
+  const level = await js(`(() => { const a = window.__candyLab.analyser, d = new Float32Array(a.fftSize); a.getFloatTimeDomainData(d);
+                           let p = 0, bad = 0; for (const v of d) { if (!Number.isFinite(v)) bad++; p = Math.max(p, Math.abs(v)); } return { p, bad }; })()`);
+  check(level.bad === 0 && level.p > 0.01 && level.p <= 1.0, `output audible and finite (peak ${level.p.toFixed(3)})`);
+
+  await js(`document.getElementById('fire').click()`);
+  await sleep(300);
+  const shotData = await cmd('Page.captureScreenshot', { format: 'png' });
+  writeFileSync(shot, Buffer.from(shotData.result.data, 'base64'));
+  await js(`document.getElementById('play').click()`);
+
+  // offline render twice: LOCK must make them identical
+  const r = await js(`(async () => {
+      const lab = window.__candyLab, out = [];
+      for (let k = 0; k < 2; k++) { document.getElementById('render').click();
+        const before = window.__candyLastRender; for (let t = 0; t < 400 && window.__candyLastRender === before; t++) await new Promise(r => setTimeout(r, 50));
+        out.push(window.__candyLastRender); }
+      const a = out[0].getChannelData(0), b = out[1].getChannelData(0);
+      let same = a.length === b.length, peak = 0, bad = 0;
+      for (let i = 0; i < a.length; i++) { if (a[i] !== b[i]) same = false; if (!Number.isFinite(a[i])) bad++; peak = Math.max(peak, Math.abs(a[i])); }
+      return { len: a.length, same, peak, bad, sr: out[0].sampleRate }; })()`);
+  console.log('  render', JSON.stringify(r));
+  check(r.len > r.sr * 10 && r.bad === 0 && r.peak > 0.05 && r.peak <= 1.0, 'offline render of 8 bars is sane');
+  check(r.same, 'two LOCKed renders are sample-identical');
+  check(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
+} catch (err) {
+  check(false, 'test crashed: ' + err.message);
+} finally {
+  ws.close(); proc.kill('SIGKILL');
+}
+console.log(failures ? `${failures} FAILURE(S)` : 'ALL PASSED');
+process.exit(failures ? 1 : 0);

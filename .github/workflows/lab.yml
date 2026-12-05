@@ -1,0 +1,77 @@
+name: Candy Lab website (GitHub Pages)
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fetch the WASI sysroot (wasi-sdk 25)
+        run: |
+          sudo apt-get install -y -qq lld >/dev/null
+          mkdir -p wasi
+          curl -sSL https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-25/wasi-sysroot-25.0.tar.gz | tar xz -C wasi
+          curl -sSL https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-25/libclang_rt.builtins-wasm32-wasi-25.0.tar.gz | tar xz -C wasi
+      - name: Compile the plugin's engine to WebAssembly
+        run: bash web/build-wasm.sh
+      - name: Engine tests (native) before publishing
+        run: clang++ -O2 -std=c++17 -ISource Tests/EngineTests.cpp -o engine-tests && ./engine-tests | tail -4
+      - name: Cache-bust (fresh file names every build)
+        run: |
+          V=${GITHUB_SHA::7}
+          sed -i "s|src=\"lab.js\"|src=\"lab.js?v=$V\"|; s|<span id=\"build\">dev</span>|<span id=\"build\">$V</span>|" web/index.html
+          sed -i "s|from './demo.js'|from './demo.js?v=$V'|; s|'candy.wasm'|'candy.wasm?v=$V'|; s|'worklet.js'|'worklet.js?v=$V'|" web/lab.js
+          grep -n "?v=" web/index.html web/lab.js
+      - name: Browser test (headless Chrome plays, fires, renders twice)
+        run: |
+          (cd web && python3 -m http.server 8080 >/dev/null 2>&1 &)
+          sleep 2
+          CHROME=$(which google-chrome || which chromium) node .github/scripts/lab-browser-test.mjs http://localhost:8080/ lab-test.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candy-lab-site
+          path: |
+            web
+            lab-test.png
+      - name: Publish to the gh-pages branch
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: ./web
+          exclude_assets: 'wasm/**,build-wasm.sh'
+          force_orphan: true
+      - uses: actions/configure-pages@v5
+        id: pages
+        continue-on-error: true   # fails until Settings > Pages > Source is set
+        with:
+          enablement: true
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.pages.outcome == 'success'
+        with:
+          path: web
+  deploy:
+    needs: build
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
